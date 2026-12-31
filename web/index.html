@@ -52,8 +52,8 @@ canvas{display:block;outline:0}
 
 /* touch controls */
 #touch{position:fixed;inset:0;pointer-events:none}
-#touch button,#menuBtn{pointer-events:auto;position:absolute;border:0;border-radius:50%;background:#2b0d1c99;color:var(--sand);display:grid;place-items:center;padding:0;touch-action:none}
-#touch svg,#menuBtn svg{width:46%;height:46%;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#touch button,#menuBtn,#fullBtn{pointer-events:auto;position:absolute;border:0;border-radius:50%;background:#2b0d1c99;color:var(--sand);display:grid;place-items:center;padding:0;touch-action:none}
+#touch svg,#menuBtn svg,#fullBtn svg{width:46%;height:46%;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 #fire{right:22px;bottom:92px;width:84px;height:84px;background:#d3163acc!important}
 #jump{right:116px;bottom:76px;width:62px;height:62px}
 #load{right:122px;bottom:150px;width:52px;height:52px}
@@ -62,6 +62,9 @@ canvas{display:block;outline:0}
 #stick{position:absolute;width:120px;height:120px;margin:-60px;border-radius:50%;background:#2b0d1c33;border:2px solid #ffe9cf99;left:88px;bottom:30px}
 #stick i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:#ffe9cfdd}
 #menuBtn{right:10px;top:10px;width:46px;height:46px;border-radius:0}
+#fullBtn{right:64px;top:10px;width:46px;height:46px;border-radius:0}
+#fullBtn .in,.full #fullBtn .out{display:none}.full #fullBtn .in{display:block}
+#note{background:var(--ink);color:var(--sand);padding:8px 12px;font-size:15px}
 
 /* menus */
 #menu{position:fixed;inset:0;display:grid;align-items:end;background:linear-gradient(90deg,#f5c28ff2 0 34%,#f5c28f00 78%);touch-action:pan-y;overflow-y:auto}
@@ -87,7 +90,7 @@ input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
 .touch #hp{left:50%;transform:translateX(-104%);bottom:8px}
 .touch #gun{right:50%;transform:translateX(104%);bottom:8px}
 .touch .stat .num{font-size:32px}
-@media(max-width:480px){#map{top:104px}}
+@media(max-width:480px){#map{top:104px}#fullBtn{right:10px;top:64px}}
 @media(prefers-reduced-motion:reduce){#back{background:#2fd6d033}#flash{display:none}}
 </style>
 </head>
@@ -109,6 +112,7 @@ input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
   <div id="say" aria-live="polite"><b></b><span></span></div>
   <div id="hp" class="stat"><span class="num">100</span>máu</div>
   <div id="gun" class="stat"><span class="num">18</span><span id="ammo">đạn</span></div>
+  <button id="fullBtn" aria-label="Toàn màn hình"><svg viewBox="0 0 24 24"><path class="out" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="in" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
   <button id="menuBtn" style="pointer-events:auto" aria-label="Tạm dừng"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
 </div>
 
@@ -128,7 +132,9 @@ input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
   <div class="row" id="waves"></div>
   <dl id="keys"></dl>
   <label>Độ nhạy <input type="range" id="sens" min="0.3" max="2.5" step="0.1"></label>
-  <div class="row"><button id="snd">Âm thanh</button><button id="auto">Tự bắn khi ngắm trúng</button><claude-share></claude-share></div>
+  <label id="tiltRow" class="off">Độ nhạy nghiêng <input type="range" id="tiltSens" min="0.4" max="4" step="0.1"></label>
+  <div class="row"><button id="snd">Âm thanh</button><button id="auto">Tự bắn khi ngắm trúng</button><button id="full">Toàn màn hình</button><button id="tilt">Nghiêng máy để ngắm</button><claude-share></claude-share></div>
+  <p id="note" class="off" role="status"></p>
 </div></div>
 
 <script type="module">
@@ -142,6 +148,8 @@ const store = {
 };
 let touch = matchMedia('(pointer: coarse)').matches;
 let sens = store.get('sens', 1), sound = store.get('sound', true), auto = store.get('auto', touch);
+let full = store.get('full', touch); // go fullscreen whenever play starts
+let tilt = store.get('tilt', false), tiltSens = store.get('tiltSens', 1.5);
 let unlocked = store.get('unlocked', 0), best = store.get('best', null), pick = Math.min(unlocked, 5);
 
 // ---- sound: everything is synthesised ----
@@ -213,7 +221,8 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyQ') wasm.end_loop_now();
 });
 addEventListener('keyup', e => held.delete(e.code));
-addEventListener('blur', () => { held.clear(); mouseFire = false; if (running) pause(); });
+// On phones entering fullscreen can blur the window; there visibilitychange does the pausing.
+addEventListener('blur', () => { held.clear(); mouseFire = false; if (running && !touch) pause(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && running) pause(); });
 document.addEventListener('pointerlockchange', () => {
   const now = document.pointerLockElement === $('pad');
@@ -229,6 +238,113 @@ async function lock() {
   if (touch || document.pointerLockElement) return;
   try { await $('pad').requestPointerLock(); } catch {}
 }
+// ---- fullscreen ----
+const root = document.documentElement;
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+/** Must run inside a tap. Resolves to whether the page is fullscreen now. */
+async function enterFull() {
+  if (isFull()) return true;
+  const ask = root.requestFullscreen || root.webkitRequestFullscreen;
+  try { await ask.call(root, { navigationUI: 'hide' }); } catch { return false; }
+  // Phones only, and only allowed while fullscreen; elsewhere this just rejects.
+  if (touch) try { await screen.orientation.lock('landscape'); } catch {}
+  return true;
+}
+function leaveFull() {
+  const f = document.exitFullscreen || document.webkitExitFullscreen;
+  Promise.resolve(f?.call(document)).catch(() => {});
+}
+async function toggleFull() {
+  if (isFull()) { full = false; leaveFull(); }
+  else {
+    full = await enterFull();
+    if (!full) tell('Chỗ này không cho phép toàn màn hình. Hãy mở link bằng Chrome hoặc trình duyệt khác trên điện thoại.');
+  }
+  store.set('full', full);
+  drawPrefs();
+}
+for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, () => {
+  document.body.classList.toggle('full', isFull());
+  $('fullBtn').setAttribute('aria-label', isFull() ? 'Thoát toàn màn hình' : 'Toàn màn hình');
+  drawPrefs();
+});
+
+function tell(msg) {
+  if (running) pause();
+  text($('note'), msg);
+  $('note').classList.toggle('off', !msg);
+  if (msg) $('note').scrollIntoView({ block: 'nearest' });
+}
+
+// ---- aiming by tilting the phone: swipes turn fast, tilting trims the aim ----
+/** Device-to-world matrix (rows) of a deviceorientation reading, as the W3C spec defines it. */
+function attitude(alpha, beta, gamma) {
+  const k = Math.PI / 180;
+  const [sa, ca, sb, cb, sg, cg] = [alpha, beta, gamma].flatMap(d => [Math.sin(d * k), Math.cos(d * k)]);
+  return [
+    [ca * cg - sa * sb * sg, -sa * cb, ca * sg + sa * sb * cg],
+    [sa * cg + ca * sb * sg, ca * cb, sa * sg - ca * sb * cg],
+    [-cb * sg, sb, cb * cg],
+  ];
+}
+/** Turn between two readings as [left, up] in radians, for a screen rotated by `angle` degrees. */
+function tiltDelta(a, b, angle) {
+  // Small rotation a^T * b, in the phone's own axes; no gimbal lock and no compass needed.
+  const m = (i, j) => a[0][i] * b[0][j] + a[1][i] * b[1][j] + a[2][i] * b[2][j];
+  const x = (m(2, 1) - m(1, 2)) / 2, y = (m(0, 2) - m(2, 0)) / 2;
+  const s = Math.sin(angle * Math.PI / 180), c = Math.cos(angle * Math.PI / 180);
+  return [x * s + y * c, x * c - y * s];
+}
+let tiltPrev = null, tiltSeen = false, tiltOn = false, permissions = null;
+function onTilt(e) {
+  if (e.alpha === null || e.beta === null || e.gamma === null) return;
+  tiltSeen = true;
+  const now = attitude(e.alpha, e.beta, e.gamma), was = tiltPrev;
+  tiltPrev = now;
+  if (!was || !running) return;
+  const [left, up] = tiltDelta(was, now, screen.orientation?.angle ?? window.orientation ?? 0);
+  const size = Math.hypot(left, up);
+  if (size > 0.4) return; // a sensor jump, not a hand
+  const k = tiltSens * Math.min(1, size / 0.0015); // fade out hand tremor
+  yaw += left * k;
+  pitch = clamp(pitch + up * k, -1.5, 1.5);
+}
+function stopTilt() {
+  removeEventListener('deviceorientation', onTilt);
+  tiltOn = false;
+  tiltPrev = null;
+}
+/** Call inside a tap: iPhones only ask for the sensor then. */
+async function startTilt() {
+  if (tiltOn) return;
+  tiltOn = true;
+  tiltSeen = false;
+  let ok = true;
+  try {
+    // On claude.ai the viewer is asked once, and allowing it reloads the page.
+    if (permissions) await permissions.request(['motion']);
+    if (window.DeviceOrientationEvent?.requestPermission) ok = await DeviceOrientationEvent.requestPermission() !== 'denied';
+  } catch { ok = false; }
+  if (!tiltOn) return;
+  if (ok) {
+    addEventListener('deviceorientation', onTilt);
+    await new Promise(done => setTimeout(done, 2500));
+  }
+  if (!tiltOn || tiltSeen) return;
+  stopTilt();
+  tilt = false;
+  store.set('tilt', false);
+  drawPrefs();
+  tell('Không nhận được cảm biến nghiêng. App Claude không cho trang dùng cảm biến, nên hãy mở link bằng Chrome trên điện thoại và cho phép khi được hỏi.');
+}
+function toggleTilt() {
+  tilt = !tilt;
+  store.set('tilt', tilt);
+  tell('');
+  drawPrefs();
+  if (tilt) startTilt(); else stopTilt();
+}
+
 const pad = $('pad');
 pad.addEventListener('pointerdown', e => {
   if (!running) return;
@@ -488,12 +604,15 @@ function begin(w) { startedAt = w; wasm.start_wave(w); }
 function resume() {
   audioOn();
   running = true; wait = true;
+  $('note').classList.add('off');
   $('menu').classList.add('off');
   $('hud').classList.remove('off');
   document.body.classList.remove('rewind');
   if (st?.phase === REWIND) document.body.classList.add('rewind');
   setTouch(touch);
   wasm.set_paused(false);
+  if (full) enterFull();
+  if (tilt && touch) startTilt();
   lock();
 }
 function drawWaves() {
@@ -509,6 +628,11 @@ function drawWaves() {
 function drawPrefs() {
   $('snd').setAttribute('aria-pressed', sound);
   $('auto').setAttribute('aria-pressed', auto);
+  $('full').setAttribute('aria-pressed', isFull());
+  $('tilt').setAttribute('aria-pressed', tilt);
+  $('tilt').classList.toggle('off', !touch);
+  $('tiltRow').classList.toggle('off', !touch || !tilt);
+  $('tiltSens').value = tiltSens;
   $('sens').value = sens;
   $('keys').innerHTML = (touch
     ? [['Nửa trái', 'kéo để di chuyển'], ['Nửa phải', 'kéo để ngắm'], ['Nút tua', 'kết thúc vòng sớm, giữ bản ghi']]
@@ -519,6 +643,9 @@ $('snd').onclick = () => { sound = !sound; store.set('sound', sound); audioOn();
 $('auto').onclick = () => { auto = !auto; store.set('auto', auto); drawPrefs(); };
 $('sens').oninput = e => { sens = +e.target.value; store.set('sens', sens); };
 $('menuBtn').onclick = pause;
+$('tilt').onclick = toggleTilt;
+$('tiltSens').oninput = e => { tiltSens = +e.target.value; store.set('tiltSens', tiltSens); };
+$('fullBtn').onclick = $('full').onclick = toggleFull;
 
 // ---- render resolution: capped, and lowered further if the device is slow ----
 let res = Math.min(devicePixelRatio || 1, touch ? 1.6 : 2);
@@ -555,6 +682,7 @@ function frame(now) {
 
 // ---- boot ----
 let wasm = null;
+window.claude?.use?.('permissions').then(p => { permissions = p; }).catch(() => {});
 setTouch(touch);
 drawPrefs();
 drawWaves();
