@@ -5,6 +5,7 @@
 
 pub use glam::{Vec2, Vec3};
 
+pub mod io;
 pub mod level;
 pub use level::{Kind, Spec, solids, waves};
 
@@ -86,6 +87,12 @@ pub enum Event {
     WaveClear,
     Failed,
     Won,
+    // Only in the arena mode; fighters are numbered, 0 is the player.
+    LevelUp { level: u32 },
+    Died { by: usize },
+    Spawned,
+    Frag { killer: usize, victim: usize, xp: u32 },
+    Orb,
 }
 
 #[derive(Clone, Debug)]
@@ -355,66 +362,15 @@ impl Sim {
 
     // ---- player ----
 
-    fn blocked(&self, p: Vec3) -> Option<&Solid> {
-        self.solids.iter().find(|s| overlaps(p, s))
-    }
-
     fn move_player(&mut self, input: &Input) {
-        let mut p = self.player;
+        let p = &mut self.player;
         p.yaw = input.yaw;
         p.pitch = input.pitch.clamp(-1.5, 1.5);
-
-        let mv = input.mv.clamp_length_max(1.0);
-        let (s, c) = p.yaw.sin_cos();
-        let want = Vec3::new(c * mv.x - s * mv.y, 0.0, -s * mv.x - c * mv.y) * SPEED;
-        let grip = if p.grounded { 0.22 } else { 0.06 };
-        p.vel.x += (want.x - p.vel.x) * grip;
-        p.vel.z += (want.z - p.vel.z) * grip;
-        if input.jump && p.grounded {
-            p.vel.y = 7.2;
-            p.grounded = false;
+        let mut body = Body { pos: p.pos, vel: p.vel, grounded: p.grounded };
+        if body.walk(input, SPEED, &self.solids, ARENA) {
             self.events.push(Event::Jump);
         }
-        p.vel.y -= 20.0 * DT;
-
-        for axis in [0, 2] {
-            let mut next = p.pos;
-            next[axis] = (next[axis] + p.vel[axis] * DT).clamp(-ARENA + RADIUS, ARENA - RADIUS);
-            // Touching several steps at once: the tallest one decides.
-            let top = self
-                .solids
-                .iter()
-                .filter(|s| overlaps(next, s))
-                .map(|s| s.max.y)
-                .fold(f32::MIN, f32::max);
-            if top > f32::MIN {
-                let raised = Vec3::new(next.x, top, next.z);
-                if p.grounded && top - p.pos.y <= STEP && self.blocked(raised).is_none() {
-                    p.pos = raised;
-                } else {
-                    p.vel[axis] = 0.0;
-                }
-            } else {
-                p.pos = next;
-            }
-        }
-
-        let next = p.pos + Vec3::Y * p.vel.y * DT;
-        p.grounded = false;
-        if let Some(hit) = self.blocked(next).copied() {
-            if p.vel.y <= 0.0 {
-                p.pos.y = hit.max.y;
-                p.grounded = true;
-            }
-            p.vel.y = 0.0;
-        } else if next.y <= 0.0 {
-            p.pos.y = 0.0;
-            p.vel.y = 0.0;
-            p.grounded = true;
-        } else {
-            p.pos = next;
-        }
-        self.player = p;
+        (p.pos, p.vel, p.grounded) = (body.pos, body.vel, body.grounded);
     }
 
     fn trigger(&mut self, input: &Input) -> bool {
@@ -451,8 +407,7 @@ impl Sim {
     // ---- shooting ----
 
     fn wall_dist(&self, o: Vec3, d: Vec3) -> f32 {
-        let floor = if d.y < 0.0 { -o.y / d.y } else { 80.0 };
-        self.solids.iter().filter_map(|s| ray_box(o, d, s)).fold(floor.min(80.0), f32::min)
+        wall_dist(&self.solids, o, d)
     }
 
     fn trace(&self, o: Vec3, d: Vec3) -> (f32, Option<usize>) {
@@ -582,6 +537,76 @@ impl Sim {
         });
         self.bullets = bullets;
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Body {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub grounded: bool,
+}
+
+impl Body {
+    /// One tick of running, stepping up stairs, jumping and falling. True if it jumped.
+    pub fn walk(&mut self, input: &Input, speed: f32, solids: &[Solid], half: f32) -> bool {
+        let blocked = |p: Vec3| solids.iter().find(|s| overlaps(p, s)).copied();
+        let mv = input.mv.clamp_length_max(1.0);
+        let (s, c) = input.yaw.sin_cos();
+        let want = Vec3::new(c * mv.x - s * mv.y, 0.0, -s * mv.x - c * mv.y) * speed;
+        let grip = if self.grounded { 0.22 } else { 0.06 };
+        self.vel.x += (want.x - self.vel.x) * grip;
+        self.vel.z += (want.z - self.vel.z) * grip;
+        let jumped = input.jump && self.grounded;
+        if jumped {
+            self.vel.y = 7.2;
+            self.grounded = false;
+        }
+        self.vel.y -= 20.0 * DT;
+
+        for axis in [0, 2] {
+            let mut next = self.pos;
+            next[axis] = (next[axis] + self.vel[axis] * DT).clamp(-half + RADIUS, half - RADIUS);
+            // Touching several steps at once: the tallest one decides.
+            let top = solids
+                .iter()
+                .filter(|s| overlaps(next, s))
+                .map(|s| s.max.y)
+                .fold(f32::MIN, f32::max);
+            if top > f32::MIN {
+                let raised = Vec3::new(next.x, top, next.z);
+                if self.grounded && top - self.pos.y <= STEP && blocked(raised).is_none() {
+                    self.pos = raised;
+                } else {
+                    self.vel[axis] = 0.0;
+                }
+            } else {
+                self.pos = next;
+            }
+        }
+
+        let next = self.pos + Vec3::Y * self.vel.y * DT;
+        self.grounded = false;
+        if let Some(hit) = blocked(next) {
+            if self.vel.y <= 0.0 {
+                self.pos.y = hit.max.y;
+                self.grounded = true;
+            }
+            self.vel.y = 0.0;
+        } else if next.y <= 0.0 {
+            self.pos.y = 0.0;
+            self.vel.y = 0.0;
+            self.grounded = true;
+        } else {
+            self.pos = next;
+        }
+        jumped
+    }
+}
+
+/// Distance to the first wall or the floor.
+fn wall_dist(solids: &[Solid], o: Vec3, d: Vec3) -> f32 {
+    let floor = if d.y < 0.0 { -o.y / d.y } else { 80.0 };
+    solids.iter().filter_map(|s| ray_box(o, d, s)).fold(floor.min(80.0), f32::min)
 }
 
 fn overlaps(p: Vec3, s: &Solid) -> bool {

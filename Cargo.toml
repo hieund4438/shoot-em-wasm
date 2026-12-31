@@ -8,3 +8,10 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Quick rebuilds while working on the game: FAST=1 ./build.sh
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true

@@ -18,7 +18,7 @@ use bevy::{
 };
 use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase};
 
-use crate::with;
+use crate::{Lens, Mode, guns, view_io, with};
 
 const SKY: Color = Color::srgb(0.96, 0.76, 0.56);
 
@@ -26,47 +26,55 @@ const SKY: Color = Color::srgb(0.96, 0.76, 0.56);
 struct Low(bool);
 
 #[derive(Resource, Default)]
-struct Clock {
-    acc: f32,
+pub struct Clock {
+    pub acc: f32,
     /// Player position before the latest tick, for smooth drawing between ticks.
     prev: Vec3,
     kick: f32,
     shake: f32,
-    time: f32,
+    pub time: f32,
 }
 
 #[derive(Resource)]
-struct Kit {
-    cube: Handle<Mesh>,
-    ball: Handle<Mesh>,
-    ring: Handle<Mesh>,
-    cone: Handle<Mesh>,
-    pill: Handle<Mesh>,
-    beam: Handle<Mesh>,
-    dark: Handle<StandardMaterial>,
-    red: Handle<StandardMaterial>,
-    hot: Handle<StandardMaterial>,
-    steel: Handle<StandardMaterial>,
-    weak: Handle<StandardMaterial>,
-    ghost: Handle<StandardMaterial>,
-    teal: Handle<StandardMaterial>,
-    mark: Handle<StandardMaterial>,
-    dial_off: Handle<StandardMaterial>,
-    trace_me: Handle<StandardMaterial>,
-    trace_ghost: Handle<StandardMaterial>,
-    white: Handle<StandardMaterial>,
+pub struct Kit {
+    pub cube: Handle<Mesh>,
+    pub ball: Handle<Mesh>,
+    pub ring: Handle<Mesh>,
+    pub cone: Handle<Mesh>,
+    pub pill: Handle<Mesh>,
+    pub beam: Handle<Mesh>,
+    pub orb: Handle<Mesh>,
+    pub dark: Handle<StandardMaterial>,
+    pub red: Handle<StandardMaterial>,
+    pub hot: Handle<StandardMaterial>,
+    pub steel: Handle<StandardMaterial>,
+    pub weak: Handle<StandardMaterial>,
+    pub ghost: Handle<StandardMaterial>,
+    pub teal: Handle<StandardMaterial>,
+    pub mark: Handle<StandardMaterial>,
+    pub dial_off: Handle<StandardMaterial>,
+    pub trace_me: Handle<StandardMaterial>,
+    pub trace_ghost: Handle<StandardMaterial>,
+    pub white: Handle<StandardMaterial>,
+    pub metal: Handle<StandardMaterial>,
+    pub wood: Handle<StandardMaterial>,
+    pub cream: Handle<StandardMaterial>,
+    pub olive: Handle<StandardMaterial>,
+    pub shirts: Vec<Handle<StandardMaterial>>,
 }
 
+/// Parents of everything that belongs to one mode only.
+#[derive(Component)]
+pub struct Root(Mode);
 #[derive(Component)]
 struct Sun;
 #[derive(Component)]
 struct Eye;
+/// First-person gun; holds the model it shows now.
 #[derive(Component)]
-struct Gun;
+struct Gun(Option<usize>);
 #[derive(Component)]
 struct Flash;
-#[derive(Component)]
-struct Core;
 /// Floor marker for one second of the loop.
 #[derive(Component)]
 struct Dial(u32);
@@ -76,7 +84,7 @@ struct Foe(usize);
 #[derive(Component)]
 struct Omen(usize);
 #[derive(Component)]
-struct Spin(Vec3);
+pub struct Spin(pub Vec3);
 #[derive(Component)]
 struct Ghost(usize);
 #[derive(Component)]
@@ -124,7 +132,10 @@ pub fn run(low: bool) {
             Update,
             (
                 advance,
-                (camera, gun, sky, foes, omens, ghosts, legs, shots, fx, spin),
+                (camera, gun, sky, roots, fx, spin),
+                (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
+                (view_io::bots, view_io::guns, view_io::orbs)
+                    .run_if(|| with(|g| g.mode == Mode::Arena)),
             )
                 .chain(),
         )
@@ -153,6 +164,17 @@ fn setup(
     let steel = matte(0.36, 0.13, 0.22);
     let dial_off = matte(0.70, 0.52, 0.38);
     let mesa = matte(0.86, 0.55, 0.42);
+    let metal = matte(0.31, 0.29, 0.33);
+    let wood = matte(0.56, 0.28, 0.13);
+    let container = matte(0.33, 0.45, 0.56);
+    let olive = matte(0.40, 0.41, 0.24);
+    let shirts = [
+        (0.86, 0.20, 0.22), (0.16, 0.42, 0.78), (0.98, 0.74, 0.16), (0.20, 0.58, 0.36),
+        (0.55, 0.26, 0.68), (0.95, 0.46, 0.62), (0.12, 0.62, 0.66), (0.92, 0.48, 0.12),
+        (0.36, 0.30, 0.62), (0.62, 0.72, 0.18), (0.94, 0.92, 0.88),
+    ]
+    .map(|(r, g, b)| matte(r, g, b))
+    .to_vec();
 
     let mut glow = |r: f32, g: f32, b: f32, power: f32, alpha: f32| {
         mats.add(StandardMaterial {
@@ -169,6 +191,7 @@ fn setup(
         ring: meshes.add(Torus { minor_radius: 0.12, major_radius: 0.85 }),
         cone: meshes.add(Cone { radius: 0.5, height: 1.0 }),
         pill: meshes.add(Capsule3d::new(0.5, 1.0)),
+        orb: meshes.add(Sphere::new(1.0).mesh().ico(0).unwrap()),
         beam: meshes.add(Cylinder::new(0.5, 1.0)),
         red: glow(0.93, 0.12, 0.16, 1.2, 1.0),
         hot: glow(0.92, 0.04, 0.20, 1.6, 1.0),
@@ -182,57 +205,79 @@ fn setup(
         dark,
         steel,
         dial_off,
+        metal,
+        wood,
+        olive,
+        cream: cream.clone(),
+        shirts,
     };
 
-    // floor with a tile grid
-    let floor_tex = images.add(tiles());
-    let floor = mats.add(StandardMaterial {
-        base_color: Color::srgb(0.90, 0.72, 0.54),
-        base_color_texture: Some(floor_tex),
-        uv_transform: Affine2::from_scale(Vec2::splat(ARENA)),
-        perceptual_roughness: 0.95,
-        reflectance: 0.15,
-        ..default()
-    });
-    cmd.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(ARENA * 2.0, ARENA * 2.0))),
-        MeshMaterial3d(floor),
-    ));
+    let loop_root = cmd.spawn((Root(Mode::Loop), Transform::default(), Visibility::Hidden)).id();
+    let io_root = cmd.spawn((Root(Mode::Arena), Transform::default(), Visibility::Hidden)).id();
+    let world = cmd.spawn((Transform::default(), Visibility::default())).id();
     cmd.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(600.0, 600.0))),
         MeshMaterial3d(mesa.clone()),
         Transform::from_xyz(0.0, -0.3, 0.0),
     ));
 
-    let slab = |cmd: &mut Commands, c: Vec3, size: Vec3, m: &Handle<StandardMaterial>| {
-        cmd.spawn((
-            Mesh3d(kit.cube.clone()),
-            MeshMaterial3d(m.clone()),
-            Transform::from_translation(c).with_scale(size),
-        ));
-    };
-    for s in sim::solids() {
-        let (c, size) = ((s.min + s.max) / 2.0, s.max - s.min);
-        let tall = size.y > 2.5;
-        slab(&mut cmd, c, size, if tall { &brick } else { &clay });
-        // pale edge on top, so that every ledge reads from a distance
-        slab(
-            &mut cmd,
-            Vec3::new(c.x, s.max.y - 0.06, c.z),
-            Vec3::new(size.x + 0.08, 0.14, size.z + 0.08),
-            &cream,
-        );
-    }
-    for i in 0..4 {
-        let turn = Quat::from_rotation_y(i as f32 * FRAC_PI_2);
-        for (y, h, extra, m) in [(1.6, 3.2, 0.0, &clay), (3.3, 0.3, 0.3, &cream)] {
+    let slab =
+        |cmd: &mut Commands, root: Entity, c: Vec3, size: Vec3, m: &Handle<StandardMaterial>| {
             cmd.spawn((
+                ChildOf(root),
                 Mesh3d(kit.cube.clone()),
                 MeshMaterial3d(m.clone()),
-                Transform::from_translation(turn * Vec3::new(0.0, y, -ARENA - 0.5))
-                    .with_rotation(turn)
-                    .with_scale(Vec3::new(ARENA * 2.0 + 2.0, h, 1.0 + extra)),
+                Transform::from_translation(c).with_scale(size),
             ));
+        };
+    let floor_tex = images.add(tiles());
+    let places =
+        [(loop_root, ARENA, sim::solids()), (io_root, sim::io::HALF, sim::io::solids())];
+    for (root, half, solids) in places {
+        // floor with a tile grid
+        let floor = mats.add(StandardMaterial {
+            base_color: Color::srgb(0.90, 0.72, 0.54),
+            base_color_texture: Some(floor_tex.clone()),
+            uv_transform: Affine2::from_scale(Vec2::splat(half)),
+            perceptual_roughness: 0.95,
+            reflectance: 0.15,
+            ..default()
+        });
+        cmd.spawn((
+            ChildOf(root),
+            Mesh3d(meshes.add(Plane3d::default().mesh().size(half * 2.0, half * 2.0))),
+            MeshMaterial3d(floor),
+        ));
+        for s in solids {
+            let (c, size) = ((s.min + s.max) / 2.0, s.max - s.min);
+            let m = match size.y {
+                y if y > 2.9 => &brick,
+                // shipping containers, only in the big arena
+                y if y > 2.5 => &container,
+                _ => &clay,
+            };
+            slab(&mut cmd, root, c, size, m);
+            // pale edge on top, so that every ledge reads from a distance
+            slab(
+                &mut cmd,
+                root,
+                Vec3::new(c.x, s.max.y - 0.06, c.z),
+                Vec3::new(size.x + 0.08, 0.14, size.z + 0.08),
+                &cream,
+            );
+        }
+        for i in 0..4 {
+            let turn = Quat::from_rotation_y(i as f32 * FRAC_PI_2);
+            for (y, h, extra, m) in [(1.6, 3.2, 0.0, &clay), (3.3, 0.3, 0.3, &cream)] {
+                cmd.spawn((
+                    ChildOf(root),
+                    Mesh3d(kit.cube.clone()),
+                    MeshMaterial3d(m.clone()),
+                    Transform::from_translation(turn * Vec3::new(0.0, y, -half - 0.5))
+                        .with_rotation(turn)
+                        .with_scale(Vec3::new(half * 2.0 + 2.0, h, 1.0 + extra)),
+                ));
+            }
         }
     }
     // mesas on the horizon
@@ -241,12 +286,12 @@ fn setup(
         let r = 75.0 + (i * 37 % 11) as f32 * 6.0;
         let h = 12.0 + (i * 53 % 13) as f32 * 2.6;
         let w = 14.0 + (i * 29 % 7) as f32 * 3.0;
-        slab(&mut cmd, Vec3::new(a.cos() * r, h / 2.0 - 1.0, a.sin() * r), Vec3::new(w, h, w), &mesa);
+        slab(&mut cmd, world, Vec3::new(a.cos() * r, h / 2.0 - 1.0, a.sin() * r), Vec3::new(w, h, w), &mesa);
     }
 
     // core crystal and the twenty floor markers
     cmd.spawn((
-        Core,
+        ChildOf(loop_root),
         Spin(Vec3::new(0.0, 0.9, 0.0)),
         Mesh3d(meshes.add(Sphere::new(0.62).mesh().ico(0).unwrap())),
         MeshMaterial3d(kit.teal.clone()),
@@ -255,6 +300,7 @@ fn setup(
     for i in 0..20 {
         let turn = Quat::from_rotation_y(-(i as f32) / 20.0 * TAU);
         cmd.spawn((
+            ChildOf(loop_root),
             Dial(i),
             Mesh3d(kit.cube.clone()),
             MeshMaterial3d(kit.dial_off.clone()),
@@ -298,35 +344,11 @@ fn setup(
     if !low.0 {
         cam.insert((Hdr, Bloom { intensity: 0.12, ..Bloom::NATURAL }));
     }
-    cam.with_children(|c| {
-        c.spawn((Gun, Transform::default(), Visibility::default())).with_children(|g| {
-            let mut part = |p: [f32; 3], s: [f32; 3], m: &Handle<StandardMaterial>| {
-                g.spawn((
-                    Mesh3d(kit.cube.clone()),
-                    MeshMaterial3d(m.clone()),
-                    NotShadowCaster,
-                    Transform::from_translation(p.into()).with_scale(s.into()),
-                ));
-            };
-            part([0.0, 0.0, 0.0], [0.075, 0.10, 0.42], &cream);
-            part([0.0, 0.055, -0.04], [0.05, 0.025, 0.40], &kit.dark);
-            part([0.0, 0.0, -0.32], [0.045, 0.05, 0.26], &kit.dark);
-            part([0.0, -0.11, 0.10], [0.055, 0.15, 0.07], &kit.dark);
-            part([0.0, -0.10, -0.08], [0.05, 0.14, 0.08], &brick);
-            part([0.0395, 0.01, 0.0], [0.004, 0.025, 0.30], &kit.teal);
-            part([-0.0395, 0.01, 0.0], [0.004, 0.025, 0.30], &kit.teal);
-            g.spawn((
-                Flash,
-                Mesh3d(kit.ball.clone()),
-                MeshMaterial3d(kit.white.clone()),
-                NotShadowCaster,
-                Transform::from_xyz(0.0, 0.0, -0.5).with_scale(Vec3::ZERO),
-            ));
-        });
-    });
+    cam.with_child((Gun(None), Transform::default(), Visibility::default()));
+    view_io::setup(&mut cmd, &kit, io_root);
 
     for i in 0..MAX_LOOPS {
-        cmd.spawn((Ghost(i), Transform::default(), Visibility::Hidden)).with_children(|g| {
+        cmd.spawn((ChildOf(loop_root), Ghost(i), Transform::default(), Visibility::Hidden)).with_children(|g| {
             let mut part = |mesh: &Handle<Mesh>, p: [f32; 3], s: [f32; 3]| {
                 g.spawn((
                     Mesh3d(mesh.clone()),
@@ -351,6 +373,7 @@ fn setup(
     }
     for i in 0..48 {
         cmd.spawn((
+            ChildOf(loop_root),
             Shot(i),
             Mesh3d(kit.ball.clone()),
             MeshMaterial3d(kit.hot.clone()),
@@ -394,6 +417,7 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
     let events = with(|g| {
         if g.paused {
             clock.prev = g.sim.player.pos;
+            clock.acc = 0.0;
             return vec![];
         }
         clock.time += time.delta_secs();
@@ -406,7 +430,10 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
                 clock.prev = g.sim.player.pos;
             }
         }
-        let events = std::mem::take(&mut g.sim.events);
+        let events = match g.mode {
+            Mode::Loop => std::mem::take(&mut g.sim.events),
+            Mode::Arena => std::mem::take(&mut g.io.events),
+        };
         for e in &events {
             g.tell_page(e);
         }
@@ -452,9 +479,14 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
                 spark(at, 12, 6.0, 0.16, if ghost { &kit.teal } else { &kit.hot });
             }
             Event::Hurt { .. } => clock.shake = 1.0,
+            Event::LevelUp { .. } => {
+                let at = with(|g| g.io.who[0].pos);
+                spark(at + Vec3::Y * 0.6, 24, 6.0, 0.12, &kit.weak);
+            }
             _ => {}
         }
     }
+    let arena = with(|g| g.mode == Mode::Arena);
     for (from, to, ghost) in tracers {
         // Start at the gun, not between the eyes.
         let d = (to - from).normalize_or_zero();
@@ -466,7 +498,7 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
         cmd.spawn((
             Fx { vel: Vec3::ZERO, age: 0.0, life: 0.09, size },
             Mesh3d(kit.cube.clone()),
-            MeshMaterial3d(if ghost { kit.trace_ghost.clone() } else { kit.trace_me.clone() }),
+            MeshMaterial3d(if ghost && !arena { kit.trace_ghost.clone() } else { kit.trace_me.clone() }),
             NotShadowCaster,
             Transform::from_translation((from + to) / 2.0).looking_at(to, Vec3::Y).with_scale(size),
         ));
@@ -480,6 +512,18 @@ fn camera(
 ) {
     clock.shake = (clock.shake - time.delta_secs() * 4.0).max(0.0);
     let (pos, yaw, pitch) = with(|g| {
+        if g.mode == Mode::Arena {
+            let me = &g.io.who[0];
+            let at = me.prev.lerp(me.pos, clock.acc / DT);
+            if !me.alive() {
+                // Lie where you fell, watching whoever did it.
+                let by = &g.io.who[g.io.killer];
+                return (at - Vec3::Y * 0.9, sim::yaw_of(by.pos - at), 0.12);
+            }
+            let live = !g.paused;
+            let (yaw, pitch) = if live { (g.input.yaw, g.input.pitch) } else { (me.yaw, me.pitch) };
+            return (at, yaw, pitch);
+        }
         let s = &g.sim;
         if s.phase == Phase::Rewind {
             // Fly back along your own path.
@@ -500,30 +544,64 @@ fn camera(
     if let Projection::Perspective(p) = &mut **proj {
         // Hold about 90 degrees across, but never squeeze or stretch the height too far.
         p.fov = (2.0 * (1.0 / p.aspect_ratio).atan()).clamp(0.95, 1.4);
+        let lens =
+            Lens { pos: t.translation, yaw, pitch, tan_y: (p.fov / 2.0).tan(), aspect: p.aspect_ratio };
+        with(|g| g.lens = lens);
     }
 }
 
 fn gun(
+    mut cmd: Commands,
     time: Res<Time>,
+    kit: Res<Kit>,
     mut clock: ResMut<Clock>,
-    mut gun: Single<(&mut Transform, &mut Visibility), With<Gun>>,
-    mut flash: Single<&mut Transform, (With<Flash>, Without<Gun>)>,
+    gun: Single<(Entity, &mut Gun, &mut Transform, &mut Visibility)>,
+    mut flash: Query<&mut Transform, (With<Flash>, Without<Gun>)>,
 ) {
-    let (reload, vel, show) = with(|g| {
-        let p = &g.sim.player;
-        let show = g.sim.phase != Phase::Rewind;
-        (p.reload as f32 / sim::RELOAD as f32, p.vel, show)
+    let (reload, vel, show, model) = with(|g| match g.mode {
+        Mode::Loop => {
+            let p = &g.sim.player;
+            let part = p.reload as f32 / sim::RELOAD as f32;
+            (part, p.vel, g.sim.phase != Phase::Rewind, guns::LOOP_GUN)
+        }
+        Mode::Arena => {
+            let p = &g.io.who[0];
+            let part = p.reload as f32 / p.gun().reload as f32;
+            (part, p.vel, p.alive(), sim::io::gun_at(p.level))
+        }
     });
+    let (id, mut held, mut t, mut vis) = gun.into_inner();
+    if held.0 != Some(model) {
+        held.0 = Some(model);
+        cmd.entity(id).despawn_related::<Children>();
+        guns::build(&mut cmd, &kit, id, model, false);
+        cmd.spawn((
+            ChildOf(id),
+            Flash,
+            Mesh3d(kit.ball.clone()),
+            MeshMaterial3d(kit.white.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(0.0, 0.02, guns::muzzle(model)).with_scale(Vec3::ZERO),
+        ));
+    }
     let k = clock.kick;
     clock.kick = (k - time.delta_secs() * 9.0).max(0.0);
     let dip = if reload > 0.0 { (reload * PI).sin() } else { 0.0 };
     let pace = Vec2::new(vel.x, vel.z).length() / 8.0;
     let bob = Vec2::new((clock.time * 9.0).sin(), (clock.time * 18.0).sin().abs()) * 0.010 * pace;
-    let (t, vis) = &mut *gun;
-    t.translation = Vec3::new(0.24 + bob.x, -0.22 + bob.y - dip * 0.14, -0.68 + k * 0.06);
-    t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, k * 0.10 - dip * 0.9, dip * 0.5);
-    **vis = if show { Visibility::Inherited } else { Visibility::Hidden };
-    flash.scale = Vec3::splat(if k > 0.72 { 0.055 } else { 0.0 });
+    t.translation = Vec3::new(0.22 + bob.x, -0.20 + bob.y - dip * 0.14, -0.58 + k * 0.05);
+    t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, k * 0.08 - dip * 0.9, dip * 0.5);
+    *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
+    for mut f in &mut flash {
+        f.scale = Vec3::splat(if k > 0.72 { 0.05 } else { 0.0 });
+    }
+}
+
+fn roots(mut q: Query<(&Root, &mut Visibility)>) {
+    let mode = with(|g| g.mode);
+    for (r, mut v) in &mut q {
+        v.set_if_neq(if r.0 == mode { Visibility::Inherited } else { Visibility::Hidden });
+    }
 }
 
 /// The sun crosses the sky once per loop, so shadows are a clock too, and run back on a rewind.
@@ -532,7 +610,11 @@ fn sky(
     mut sun: Single<&mut Transform, With<Sun>>,
     mut dials: Query<(&Dial, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
-    let secs = with(|g| g.sim.view_tick() as f32 * DT);
+    // In the arena a day takes ten minutes, there and back.
+    let secs = with(|g| match g.mode {
+        Mode::Loop => g.sim.view_tick() as f32 * DT,
+        Mode::Arena => 10.0 - 9.0 * (g.io.tick as f32 * DT / 600.0 * TAU).cos(),
+    });
     let a = 0.6 + secs / 20.0 * 1.9;
     let from = Vec3::new(a.cos() * 0.9, 0.75, a.sin() * 0.9);
     **sun = Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y);
@@ -551,7 +633,9 @@ fn foes(
     mut wave: Local<Option<usize>>,
     mut foes: Query<(Entity, &Foe, &mut Transform, &mut Visibility)>,
     omens: Query<Entity, With<Omen>>,
+    roots: Query<(Entity, &Root)>,
 ) {
+    let Some((root, _)) = roots.iter().find(|(_, r)| r.0 == Mode::Loop) else { return };
     let now = with(|g| g.sim.wave);
     if *wave != Some(now) {
         *wave = Some(now);
@@ -563,9 +647,10 @@ fn foes(
         }
         with(|g| {
             for (i, e) in g.sim.enemies.iter().enumerate() {
-                spawn_foe(&mut cmd, &kit, i, e.spec.kind);
+                spawn_foe(&mut cmd, &kit, root, i, e.spec.kind);
                 let at = e.spec.pos(e.spec.delay);
                 cmd.spawn((
+                    ChildOf(root),
                     Omen(i),
                     Mesh3d(kit.beam.clone()),
                     MeshMaterial3d(kit.mark.clone()),
@@ -587,7 +672,7 @@ fn foes(
                 *vis = Visibility::Hidden;
                 continue;
             }
-            *vis = Visibility::Visible;
+            *vis = Visibility::Inherited;
             let (a, b) = (e.spec.pos(t), e.spec.pos(t + 1));
             tr.translation = a.lerp(b, part);
             let mut size = 1.0;
@@ -613,8 +698,8 @@ fn foes(
     });
 }
 
-fn spawn_foe(cmd: &mut Commands, kit: &Kit, i: usize, kind: Kind) {
-    cmd.spawn((Foe(i), Transform::default(), Visibility::Hidden)).with_children(|c| {
+fn spawn_foe(cmd: &mut Commands, kit: &Kit, root: Entity, i: usize, kind: Kind) {
+    cmd.spawn((ChildOf(root), Foe(i), Transform::default(), Visibility::Hidden)).with_children(|c| {
         let mut part = |mesh: &Handle<Mesh>, m: &Handle<StandardMaterial>, t: Transform| {
             c.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(m.clone()), t)).id()
         };
@@ -688,7 +773,7 @@ fn omens(clock: Res<Clock>, mut q: Query<(&Omen, &mut Transform, &mut Visibility
             let Some(e) = g.sim.enemies.get(o.0) else { continue };
             let left = e.spec.delay as f32 - t as f32;
             let on = left > 0.0 && left < 100.0 && g.sim.phase == Phase::Playing;
-            *vis = if on { Visibility::Visible } else { Visibility::Hidden };
+            *vis = if on { Visibility::Inherited } else { Visibility::Hidden };
             let w = 1.3 * (1.0 - left / 100.0) + 0.1 * (clock.time * 20.0).sin().abs();
             tr.scale = Vec3::new(w, 8.0, w);
         }
@@ -711,7 +796,7 @@ fn ghosts(clock: Res<Clock>, mut q: Query<(&Ghost, &mut Transform, &mut Visibili
             tr.rotation = Quat::from_rotation_y(f.yaw);
             // Do not fill the screen when you start on top of an old run.
             let near = tr.translation.distance(s.player.pos) < 1.1;
-            *vis = if near { Visibility::Hidden } else { Visibility::Visible };
+            *vis = if near { Visibility::Hidden } else { Visibility::Inherited };
         }
     });
 }
@@ -735,7 +820,7 @@ fn shots(clock: Res<Clock>, mut q: Query<(&Shot, &mut Transform, &mut Visibility
         for (shot, mut tr, mut vis) in &mut q {
             if let Some(b) = g.sim.bullets.get(shot.0) {
                 tr.translation = b.pos + b.vel * clock.acc;
-                *vis = Visibility::Visible;
+                *vis = Visibility::Inherited;
             } else {
                 *vis = Visibility::Hidden;
             }
