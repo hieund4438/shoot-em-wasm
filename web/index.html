@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Vòng lặp 20 giây</title>
+<meta name="claude:search" content="Game bắn súng góc nhìn thứ nhất (FPS) chơi ngay trên trình duyệt, viết bằng Rust và Bevy, chạy WebAssembly. Mỗi vòng dài 20 giây; hết giờ thì thời gian tua lại và bản ghi của chính người chơi chiến đấu cùng. Sáu đợt địch trong đấu trường sa mạc màu đất nung. Time-loop arena shooter, chơi bằng chuột và phím hoặc cảm ứng.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600&family=Big+Shoulders+Display:wght@700;900&display=swap">
+<style>
+:root{--ink:#2b0d1c;--sand:#ffe9cf;--teal:#0b7f80;--glow:#2fd6d0;--red:#d3163a;--sky:#f5c28f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--sky);color:var(--ink);color-scheme:light;font:16px/1.5 "Be Vietnam Pro",system-ui,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+#stage{position:fixed;inset:0;overflow:hidden}
+#scale{width:100%;height:100%;transform-origin:0 0}
+canvas{display:block;outline:0}
+#pad{position:fixed;inset:0;touch-action:none}
+.num,h1,h2{font-family:"Big Shoulders Display","Arial Narrow",sans-serif;font-weight:900;line-height:1;font-variant-numeric:tabular-nums}
+.off{display:none!important}
+
+/* in-game display */
+#hud{position:fixed;inset:0;pointer-events:none}
+#top{position:absolute;top:0;padding:8px 14px 6px;background:#ffe9cfd9;left:50%;transform:translateX(-50%);display:grid;justify-items:center;gap:5px}
+#time{font-size:clamp(44px,9vmin,72px);color:var(--ink)}
+#time.late{color:var(--red)}
+#secs{display:flex;gap:2px}
+#secs i{width:clamp(5px,1.4vmin,11px);height:7px;background:var(--ink);opacity:.2}
+#secs i.on{opacity:1}
+#secs.late i.on{background:var(--red)}
+#info{display:flex;gap:14px;font-size:14px;font-weight:600;white-space:nowrap}
+#map{position:absolute;top:10px;left:10px;width:clamp(92px,21vmin,150px);height:clamp(92px,21vmin,150px)}
+.stat{position:absolute;bottom:16px;display:flex;align-items:baseline;gap:8px;font-weight:600;font-size:14px;color:var(--ink);background:#ffe9cfcc;padding:4px 12px}
+.stat .num{font-size:42px}
+#hp{left:16px}#hp.low{background:var(--red);color:#fff}
+#gun{right:16px}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px}
+#cross path{stroke:#fff;stroke-width:2.5;fill:none;paint-order:stroke;filter:drop-shadow(0 0 1px #2b0d1c) drop-shadow(0 0 1px #2b0d1c)}
+#cross.aim path{stroke:#ff3355}
+#mark{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px;opacity:0}
+#mark path{stroke:#fff;stroke-width:3;filter:drop-shadow(0 0 1px #2b0d1c)}
+#mark.kill path{stroke:var(--red);stroke-width:5}
+#say{position:absolute;left:50%;top:25%;transform:translateX(-50%);width:min(92vw,620px);text-align:center;display:grid;gap:8px;justify-items:center}
+#say b{font:900 clamp(34px,8vmin,64px)/1 "Big Shoulders Display","Arial Narrow",sans-serif;color:var(--ink);background:#ffe9cfe6;padding:6px 18px 8px}
+#say span{background:var(--ink);color:var(--sand);padding:5px 14px;font-size:15px}
+#say span:empty,#say b:empty{display:none}
+#hurt{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center,transparent 45%,#d3163acc)}
+#flash{position:absolute;inset:0;background:var(--glow);opacity:0}
+#back{position:absolute;inset:0;opacity:0;transition:opacity .15s;background:repeating-linear-gradient(0deg,#0b7f8055 0 2px,transparent 2px 6px),#2fd6d033}
+.rewind #back{opacity:1}
+.rewind #scale{filter:saturate(.35) contrast(1.15)}
+#hurtdir{position:absolute;left:50%;top:50%;width:0;height:0;opacity:0}
+#hurtdir::before{content:"";position:absolute;left:-34px;top:-98px;width:68px;height:14px;background:var(--red);clip-path:polygon(0 100%,50% 0,100% 100%,50% 60%)}
+
+/* touch controls */
+#touch{position:fixed;inset:0;pointer-events:none}
+#touch button,#menuBtn{pointer-events:auto;position:absolute;border:0;border-radius:50%;background:#2b0d1c99;color:var(--sand);display:grid;place-items:center;padding:0;touch-action:none}
+#touch svg,#menuBtn svg{width:46%;height:46%;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+#fire{right:22px;bottom:92px;width:84px;height:84px;background:#d3163acc!important}
+#jump{right:116px;bottom:76px;width:62px;height:62px}
+#load{right:122px;bottom:150px;width:52px;height:52px}
+#skip{right:34px;bottom:190px;width:52px;height:52px}
+#touch button.on{outline:4px solid var(--sand)}
+#stick{position:absolute;width:120px;height:120px;margin:-60px;border-radius:50%;background:#2b0d1c33;border:2px solid #ffe9cf99;left:88px;bottom:30px}
+#stick i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:#ffe9cfdd}
+#menuBtn{right:10px;top:10px;width:46px;height:46px;border-radius:0}
+
+/* menus */
+#menu{position:fixed;inset:0;display:grid;align-items:end;background:linear-gradient(90deg,#f5c28ff2 0 34%,#f5c28f00 78%);touch-action:pan-y;overflow-y:auto}
+#card{padding:28px clamp(20px,5vw,64px);max-width:600px;display:grid;gap:16px}
+h1{font-size:clamp(50px,13vmin,104px);margin:0;line-height:.88}
+h2{font-size:22px;margin:0}
+p{margin:0;max-width:46ch}
+.go{font:900 26px/1 "Big Shoulders Display","Arial Narrow",sans-serif;background:var(--red);color:#fff;border:0;padding:16px 30px;min-height:56px;cursor:pointer;justify-self:start}
+.go:disabled{background:var(--ink);opacity:.75;cursor:default}
+.go:not(:disabled):hover{background:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row button{font:600 16px "Be Vietnam Pro",sans-serif;min-width:44px;min-height:44px;padding:0 14px;border:2px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+.row button[aria-pressed=true]{background:var(--ink);color:var(--sand)}
+.row button:disabled{opacity:.3;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--teal);outline-offset:3px}
+#bar{height:8px;background:#2b0d1c33;width:min(320px,100%)}#bar i{display:block;height:100%;width:0;background:var(--teal)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 16px;margin:0;font-size:15px}
+dt{font-weight:600}dd{margin:0}
+label{display:flex;gap:12px;align-items:center;font-size:15px;font-weight:600}
+input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
+@media(max-width:640px){#menu{background:linear-gradient(0deg,#f5c28ffa 0 58%,#f5c28f55)}}
+@media(max-height:480px){#card{gap:10px;padding-block:14px}#say{top:32%}h1{font-size:46px}.touch .stat{bottom:6px}.touch .stat .num{font-size:30px}}
+.touch #hp{left:50%;transform:translateX(-104%);bottom:8px}
+.touch #gun{right:50%;transform:translateX(104%);bottom:8px}
+.touch .stat .num{font-size:32px}
+@media(max-width:480px){#map{top:104px}}
+@media(prefers-reduced-motion:reduce){#back{background:#2fd6d033}#flash{display:none}}
+</style>
+</head>
+<body>
+<div id="stage"><div id="scale"><canvas id="game"></canvas></div></div>
+<div id="pad"></div>
+
+<div id="hud" class="off">
+  <div id="back"></div><div id="hurt"></div><div id="flash"></div>
+  <canvas id="map" width="300" height="300"></canvas>
+  <div id="top">
+    <div id="time" class="num">20.0</div>
+    <div id="secs"></div>
+    <div id="info"><span id="wave"></span><span id="loop"></span><span id="left"></span></div>
+  </div>
+  <svg id="cross" viewBox="0 0 26 26"><path d="M13 1v7M13 18v7M1 13h7M18 13h7"/></svg>
+  <svg id="mark" viewBox="0 0 40 40"><path d="M5 5l9 9M35 5l-9 9M5 35l9-9M35 35l-9-9"/></svg>
+  <div id="hurtdir"></div>
+  <div id="say" aria-live="polite"><b></b><span></span></div>
+  <div id="hp" class="stat"><span class="num">100</span>máu</div>
+  <div id="gun" class="stat"><span class="num">18</span><span id="ammo">đạn</span></div>
+  <button id="menuBtn" style="pointer-events:auto" aria-label="Tạm dừng"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+</div>
+
+<div id="touch" class="off">
+  <div id="stick"><i></i></div>
+  <button id="fire" aria-label="Bắn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+  <button id="jump" aria-label="Nhảy"><svg viewBox="0 0 24 24"><path d="M5 14l7-8 7 8M12 6v14"/></svg></button>
+  <button id="load" aria-label="Nạp đạn"><svg viewBox="0 0 24 24"><path d="M8 21V9l4-6 4 6v12zM8 16h8"/></svg></button>
+  <button id="skip" aria-label="Tua lại ngay"><svg viewBox="0 0 24 24"><path d="M12 6l-8 6 8 6zM21 6l-8 6 8 6z"/></svg></button>
+</div>
+
+<div id="menu"><div id="card">
+  <h1 id="title">Vòng lặp 20 giây</h1>
+  <p id="lead">Hết 20 giây, thời gian tua lại và bản ghi của chính bạn quay lại chiến đấu cùng bạn. Hạ sạch địch trong một vòng để qua đợt.</p>
+  <div id="bar"><i></i></div>
+  <button class="go" id="go" disabled>Đang tải…</button>
+  <div class="row" id="waves"></div>
+  <dl id="keys"></dl>
+  <label>Độ nhạy <input type="range" id="sens" min="0.3" max="2.5" step="0.1"></label>
+  <div class="row"><button id="snd">Âm thanh</button><button id="auto">Tự bắn khi ngắm trúng</button><claude-share></claude-share></div>
+</div></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+// ---- saved preferences (this browser only) ----
+const store = {
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem('timeloop.' + k)); return v ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('timeloop.' + k, JSON.stringify(v)); } catch {} },
+};
+let touch = matchMedia('(pointer: coarse)').matches;
+let sens = store.get('sens', 1), sound = store.get('sound', true), auto = store.get('auto', touch);
+let unlocked = store.get('unlocked', 0), best = store.get('best', null), pick = Math.min(unlocked, 5);
+
+// ---- sound: everything is synthesised ----
+let ac, bus, noiseBuf;
+function audioOn() {
+  if (!ac) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ac = new AC();
+    bus = ac.createGain();
+    const comp = ac.createDynamicsCompressor();
+    bus.connect(comp).connect(ac.destination);
+    noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  ac.resume().catch(() => {});
+  bus.gain.value = sound ? 0.6 : 0;
+}
+function out(vol, len, pan) {
+  const g = ac.createGain(), p = ac.createStereoPanner(), t = ac.currentTime;
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + len);
+  p.pan.value = clamp(pan, -1, 1);
+  g.connect(p).connect(bus);
+  return g;
+}
+function tone(from, to, len, vol = 0.3, type = 'square', pan = 0) {
+  if (!ac || !sound) return;
+  const o = ac.createOscillator(), t = ac.currentTime;
+  o.type = type;
+  o.frequency.setValueAtTime(from, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(to, 1), t + len);
+  o.connect(out(vol, len, pan));
+  o.start(t); o.stop(t + len);
+}
+function noise(freq, len, vol = 0.3, pan = 0, type = 'lowpass') {
+  if (!ac || !sound) return;
+  const s = ac.createBufferSource(), f = ac.createBiquadFilter(), t = ac.currentTime;
+  s.buffer = noiseBuf;
+  f.type = type; f.frequency.value = freq;
+  s.connect(f).connect(out(vol, len, pan));
+  s.start(t, Math.random() * 0.5, len);
+}
+const far = d => clamp(1.2 - d / 40, 0.15, 1);
+
+// ---- input ----
+let yaw = 0, pitch = 0, locked = false, running = false, wait = false;
+const held = new Set();
+const tap = { jump: false, reload: false };
+const stick = { id: null, x: 0, y: 0, ox: 0, oy: 0 };
+const look = new Map();
+let fireBtn = false, mouseFire = false, st = null;
+
+function turn(dx, dy, k) {
+  if (touch && st?.aim) k *= 0.55; // slow down over a target
+  yaw -= dx * k * sens;
+  pitch = clamp(pitch - dy * k * sens, -1.5, 1.5);
+}
+addEventListener('keydown', e => {
+  if (!running) return;
+  if (e.code === 'Escape' || e.code === 'KeyP') return pause();
+  if (/^(Key[WASDRQ]|Arrow|Space)/.test(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  wait = false;
+  held.add(e.code);
+  if (e.code === 'Space') tap.jump = true;
+  if (e.code === 'KeyR') tap.reload = true;
+  if (e.code === 'KeyQ') wasm.end_loop_now();
+});
+addEventListener('keyup', e => held.delete(e.code));
+addEventListener('blur', () => { held.clear(); mouseFire = false; if (running) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && running) pause(); });
+document.addEventListener('pointerlockchange', () => {
+  const now = document.pointerLockElement === $('pad');
+  if (locked && !now && running) pause();
+  locked = now;
+});
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('mousemove', e => {
+  // Without pointer lock (some embedded views refuse it) plain movement still turns the view.
+  if (running && !touch) turn(e.movementX, e.movementY, 0.0022);
+});
+async function lock() {
+  if (touch || document.pointerLockElement) return;
+  try { await $('pad').requestPointerLock(); } catch {}
+}
+const pad = $('pad');
+pad.addEventListener('pointerdown', e => {
+  if (!running) return;
+  wait = false;
+  if (e.pointerType === 'mouse') { lock(); if (e.button === 0) mouseFire = true; return; }
+  setTouch(true);
+  pad.setPointerCapture(e.pointerId);
+  if (e.clientX < innerWidth * 0.45 && stick.id === null) {
+    Object.assign(stick, { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: 0, y: 0 });
+    $('stick').style.cssText = `left:${e.clientX}px;top:${e.clientY}px;bottom:auto`;
+  } else look.set(e.pointerId, [e.clientX, e.clientY]);
+});
+function dragLook(e) {
+  const p = look.get(e.pointerId);
+  if (!p) return;
+  turn(e.clientX - p[0], e.clientY - p[1], 0.0062);
+  look.set(e.pointerId, [e.clientX, e.clientY]);
+}
+pad.addEventListener('pointermove', e => {
+  if (e.pointerId === stick.id) {
+    let x = e.clientX - stick.ox, y = e.clientY - stick.oy;
+    const l = Math.hypot(x, y), m = 52;
+    if (l > m) { x *= m / l; y *= m / l; }
+    stick.x = x / m; stick.y = -y / m;
+    $('stick').firstElementChild.style.transform = `translate(${x}px,${y}px)`;
+  } else dragLook(e);
+});
+function lift(e) {
+  if (e.pointerType === 'mouse') { mouseFire = false; return; }
+  look.delete(e.pointerId);
+  if (e.pointerId === stick.id) {
+    Object.assign(stick, { id: null, x: 0, y: 0 });
+    $('stick').style.cssText = '';
+    $('stick').firstElementChild.style.transform = '';
+  }
+}
+pad.addEventListener('pointerup', lift);
+pad.addEventListener('pointercancel', lift);
+addEventListener('mouseup', () => { mouseFire = false; });
+
+// Touch buttons also turn the view when dragged.
+for (const [id, down, up] of [
+  ['fire', () => { fireBtn = true; }, () => { fireBtn = false; }],
+  ['jump', () => { tap.jump = true; }],
+  ['load', () => { tap.reload = true; }],
+  ['skip', () => wasm.end_loop_now()],
+]) {
+  const b = $(id);
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    wait = false;
+    b.setPointerCapture(e.pointerId);
+    b.classList.add('on');
+    look.set(e.pointerId, [e.clientX, e.clientY]);
+    down();
+  });
+  b.addEventListener('pointermove', dragLook);
+  const end = e => { look.delete(e.pointerId); b.classList.remove('on'); up?.(); };
+  b.addEventListener('pointerup', end);
+  b.addEventListener('pointercancel', end);
+}
+function setTouch(on) {
+  touch = on;
+  document.body.classList.toggle('touch', on);
+  $('touch').classList.toggle('off', !on || !running);
+}
+function sendInput() {
+  let x = stick.x, y = stick.y;
+  const k = (...c) => c.some(c => held.has(c)) ? 1 : 0;
+  x += k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
+  y += k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown');
+  const fire = fireBtn || mouseFire;
+  if (wait) {
+    // A new loop waits for a fresh press, so keys held over from the last one do not start it.
+    if (!x && !y && !fire) wait = false;
+    x = y = 0;
+  }
+  const keys = (fire && !wait ? 1 : 0) | (tap.jump ? 2 : 0) | (tap.reload ? 4 : 0) | (auto ? 8 : 0);
+  tap.jump = tap.reload = false;
+  wasm.set_input(x, y, yaw, pitch, keys);
+}
+
+// ---- display ----
+const READY = 0, PLAYING = 1, REWIND = 2;
+$('secs').innerHTML = '<i></i>'.repeat(20);
+const secs = [...$('secs').children];
+function readState() {
+  const a = wasm.state();
+  return { phase: a[0], wave: a[1], waves: a[2], t: a[3], limit: a[4], hp: a[5], ammo: a[6], reload: a[7],
+    alive: a[8], total: a[9], ghosts: a[10], maxLoops: a[11], yaw: a[12], pitch: a[13], aim: a[14] > 0, death: a[15] > 0, used: a[16] };
+}
+const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
+function say(big, small = '') { text($('say').children[0], big); text($('say').children[1], small); }
+const tips = [
+  () => 'Hạ hết địch trước khi hết 20 giây.',
+  () => 'Bọ đỏ bám vào lõi sẽ hút thời gian. Cột đỏ báo chỗ địch sắp ra.',
+  () => 'Rất nhiều bọ. Để mỗi bản ghi giữ một phía.',
+  () => 'Lính khiên luôn quay về người gần nhất. Dùng bản ghi dụ nó rồi bắn vào lưng.',
+  () => 'Hai lính khiên. Địch ra muộn ở hai góc đối nhau.',
+  () => 'Đợt cuối: tất cả cùng lúc.',
+];
+function pulse(el, ms, peak = 1) {
+  el.animate([{ opacity: peak }, { opacity: 0 }], { duration: ms, easing: 'ease-out' });
+}
+
+const map = $('map').getContext('2d');
+let wallsData = [];
+function drawMap() {
+  const s = 300 / 48, px = v => (v + 24) * s;
+  map.clearRect(0, 0, 300, 300);
+  map.fillStyle = '#ffe9cfcc';
+  map.fillRect(0, 0, 300, 300);
+  for (let i = 0; i < wallsData.length; i += 5) {
+    const [a, b, c, d, h] = wallsData.slice(i, i + 5);
+    map.fillStyle = h > 2.5 ? '#99453d' : '#d99a78';
+    map.fillRect(px(a), px(b), (c - a) * s, (d - b) * s);
+  }
+  const b = wasm.blips();
+  for (let i = 0; i < b.length; i += 4) {
+    const [k, x, z, r] = b.slice(i, i + 4);
+    map.save();
+    map.translate(px(x), px(z));
+    if (k < 2) {
+      map.rotate(-r);
+      map.fillStyle = k ? '#0b9a9a' : '#2b0d1c';
+      const q = k ? 10 : 13;
+      map.beginPath(); map.moveTo(0, -q * 1.2); map.lineTo(q * .8, q); map.lineTo(-q * .8, q); map.fill();
+    } else {
+      map.fillStyle = '#d3163a';
+      map.beginPath();
+      if (k === 4) { map.rotate(-r); map.rect(-10, -4, 20, 13); map.rect(-14, -10, 28, 5); }
+      else map.arc(0, 0, k === 3 ? 6 : 9, 0, 7);
+      map.fill();
+    }
+    map.restore();
+  }
+}
+
+// Codes match Shared::tell_page in game/src/lib.rs.
+function onEvent(code, flag, pan, dist) {
+  const v = far(dist);
+  switch (code) {
+    case 0:
+      if (flag) { noise(1500, .09, .16 * v, pan); tone(300, 90, .08, .08 * v, 'triangle', pan); }
+      else { noise(2600, .12, .5); tone(210, 55, .11, .4, 'sawtooth'); }
+      break;
+    case 1: if (!flag) { mark(false); tone(1250, 900, .05, .14, 'square'); } break;
+    case 2: if (!flag) tone(2300, 1500, .12, .13, 'triangle'); break;
+    case 3:
+      if (!flag) mark(true);
+      noise(700, .4, .55 * v, pan); tone(520, 60, .32, .25 * v, 'sawtooth', pan);
+      break;
+    case 4: tone(620, 260, .16, .11 * v, 'sawtooth', pan); break;
+    case 5: {
+      noise(420, .2, .6); tone(150, 60, .2, .4, 'sine');
+      pulse($('hurt'), 450);
+      const d = $('hurtdir');
+      d.style.transform = `rotate(${Math.atan2(pan, dist)}rad)`;
+      pulse(d, 900);
+      break;
+    }
+    case 6: tone(90, 700, .5, .3, 'sawtooth', pan); flash('Bọ đang hút thời gian!'); break;
+    case 7: setTimeout(() => noise(3500, .05, .25, 0, 'highpass'), 120); setTimeout(() => noise(2500, .07, .35, 0, 'highpass'), 780); break;
+    case 8: tone(180, 320, .1, .07, 'sine'); break;
+    case 9:
+      document.body.classList.add('rewind');
+      tone(70, 1300, 1.3, .22, 'sawtooth'); noise(1800, 1.3, .16, 0, 'bandpass');
+      navigator.vibrate?.(60);
+      break;
+    case 10:
+      document.body.classList.remove('rewind');
+      yaw = st.yaw; pitch = 0; wait = true; beat = -1;
+      pulse($('flash'), 500, .8);
+      tone(440, 880, .18, .16, 'triangle');
+      break;
+    case 11: [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, f, .3, .2, 'triangle'), i * 110)); break;
+    case 12: document.body.classList.remove('rewind'); tone(300, 60, .9, .3, 'sawtooth'); showMenu('fail'); break;
+    case 13: [523, 659, 784, 1046, 1318].forEach((f, i) => setTimeout(() => tone(f, f, .5, .22, 'triangle'), i * 140)); setTimeout(() => showMenu('won'), 1200); break;
+  }
+}
+function mark(kill) {
+  $('mark').classList.toggle('kill', kill);
+  $('mark').animate([{ opacity: 1, transform: `scale(${kill ? 1.5 : 1})` }, { opacity: 0, transform: 'scale(.8)' }], kill ? 380 : 180);
+}
+let notice = '', noticeEnd = 0;
+function flash(t) { notice = t; noticeEnd = performance.now() + 1600; }
+
+let beat = -1;
+function rhythm() {
+  if (st.phase !== PLAYING) return;
+  const left = st.limit - st.t, rate = left < 5 ? 4 : 2, b = Math.floor(st.t * rate);
+  if (b === beat) return;
+  beat = b;
+  const strong = rate === 4 ? b % 2 === 0 : true;
+  if (strong) tone(120, 42, .16, .32, 'sine');
+  else noise(6000, .04, .1, 0, 'highpass');
+  if (rate === 2) tone([55, 55, 65.4, 49][(b >> 2) % 4], 50, .22, .12, 'triangle');
+  if (left < 5 && strong) tone(980, 980, .05, .12, 'square');
+}
+
+function drawHud() {
+  const left = Math.max(0, st.limit - st.t);
+  const late = st.phase === PLAYING && left < 5;
+  text($('time'), left.toFixed(1));
+  $('time').classList.toggle('late', late);
+  $('secs').classList.toggle('late', late);
+  secs.forEach((e, i) => e.classList.toggle('on', i < Math.ceil(left)));
+  text($('wave'), `Đợt ${st.wave + 1}/${st.waves}`);
+  text($('loop'), `Vòng ${Math.min(st.ghosts + 1, st.maxLoops)}/${st.maxLoops}`);
+  text($('left'), `Địch ${st.alive}`);
+  text($('hp').firstElementChild, String(Math.round(st.hp)));
+  $('hp').classList.toggle('low', st.hp <= 30);
+  text($('gun').firstElementChild, st.reload ? '–' : String(st.ammo));
+  text($('ammo'), st.reload ? 'nạp đạn' : 'đạn');
+  $('cross').classList.toggle('aim', st.aim);
+  if (st.phase === READY) {
+    const last = st.ghosts === st.maxLoops - 1;
+    say(st.ghosts ? (last ? 'Vòng cuối' : `Vòng ${st.ghosts + 1}`) : `Đợt ${st.wave + 1}`,
+      st.ghosts ? `${st.ghosts} bản ghi chiến đấu cùng bạn. Di chuyển để bắt đầu.` : tips[st.wave]() + ' Di chuyển để bắt đầu.');
+  } else if (st.phase === REWIND) say(st.death ? 'Bạn đã gục' : 'Tua lại', 'Bản ghi vừa rồi sẽ chiến đấu cùng bạn');
+  else if (st.phase === 3) say(`Xong đợt ${st.wave + 1}`);
+  else if (st.phase === PLAYING && performance.now() < noticeEnd) say('', notice);
+  else say('');
+  drawMap();
+}
+
+// ---- menus ----
+function showMenu(kind) {
+  running = false;
+  wasm.set_paused(true);
+  document.exitPointerLock?.();
+  held.clear(); mouseFire = fireBtn = false;
+  const T = {
+    pause: ['Tạm dừng', 'Đồng hồ đang đứng yên.', 'Chơi tiếp'],
+    fail: ['Hết vòng', `Đợt ${st?.wave + 1} vẫn còn địch sau ${st?.maxLoops} vòng. Thử chia việc: mỗi bản ghi lo một góc.`, 'Chơi lại đợt này'],
+    won: ['Thoát vòng lặp', '', 'Chơi lại từ đầu'],
+  }[kind];
+  if (kind === 'won') {
+    const full = startedAt === 0;
+    if (full && (best === null || st.used < best)) { best = st.used; store.set('best', best); }
+    T[1] = `Bạn đã hạ cả đợt cuối, dùng ${st.used} vòng.` + (best !== null ? ` Kỷ lục từ đợt 1 đến 6: ${best} vòng.` : '');
+  }
+  text($('title'), T[0]); text($('lead'), T[1]); text($('go'), T[2]);
+  $('go').onclick = () => {
+    if (kind === 'fail') wasm.retry_wave();
+    if (kind === 'won') { pick = 0; begin(0); }
+    resume();
+  };
+  drawWaves();
+  $('menu').classList.remove('off');
+  $('touch').classList.add('off');
+  $('hud').classList.add('off');
+}
+const pause = () => showMenu('pause');
+let startedAt = 0;
+function begin(w) { startedAt = w; wasm.start_wave(w); }
+function resume() {
+  audioOn();
+  running = true; wait = true;
+  $('menu').classList.add('off');
+  $('hud').classList.remove('off');
+  document.body.classList.remove('rewind');
+  if (st?.phase === REWIND) document.body.classList.add('rewind');
+  setTouch(touch);
+  wasm.set_paused(false);
+  lock();
+}
+function drawWaves() {
+  $('waves').replaceChildren(...Array.from({ length: 6 }, (_, i) => {
+    const b = document.createElement('button');
+    b.textContent = `Đợt ${i + 1}`;
+    b.disabled = i > unlocked || !wasm;
+    b.setAttribute('aria-pressed', i === (st ? st.wave : pick));
+    b.onclick = () => { pick = i; begin(i); resume(); };
+    return b;
+  }));
+}
+function drawPrefs() {
+  $('snd').setAttribute('aria-pressed', sound);
+  $('auto').setAttribute('aria-pressed', auto);
+  $('sens').value = sens;
+  $('keys').innerHTML = (touch
+    ? [['Nửa trái', 'kéo để di chuyển'], ['Nửa phải', 'kéo để ngắm'], ['Nút tua', 'kết thúc vòng sớm, giữ bản ghi']]
+    : [['WASD', 'di chuyển'], ['Chuột', 'ngắm và bắn'], ['Space', 'nhảy'], ['R', 'nạp đạn'], ['Q', 'tua lại sớm, giữ bản ghi'], ['Esc', 'tạm dừng']]
+  ).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+}
+$('snd').onclick = () => { sound = !sound; store.set('sound', sound); audioOn(); drawPrefs(); };
+$('auto').onclick = () => { auto = !auto; store.set('auto', auto); drawPrefs(); };
+$('sens').oninput = e => { sens = +e.target.value; store.set('sens', sens); };
+$('menuBtn').onclick = pause;
+
+// ---- render resolution: capped, and lowered further if the device is slow ----
+let res = Math.min(devicePixelRatio || 1, touch ? 1.6 : 2);
+function applyRes() {
+  const k = res / (devicePixelRatio || 1), s = $('scale').style;
+  s.width = s.height = k * 100 + '%';
+  s.transform = `scale(${1 / k})`;
+}
+let slowFrames = 0, frames = 0, lastFrame = 0;
+function watchSpeed(now) {
+  const dt = now - lastFrame;
+  lastFrame = now;
+  if (!running || dt > 400) return;
+  frames++;
+  if (dt > 24) slowFrames++;
+  if (frames >= 120) {
+    if (slowFrames > 60 && res > 0.7) { res = Math.max(0.7, res * 0.8); applyRes(); }
+    frames = slowFrames = 0;
+  }
+}
+
+function frame(now) {
+  requestAnimationFrame(frame);
+  watchSpeed(now);
+  st = readState();
+  const ev = wasm.events();
+  for (let i = 0; i < ev.length; i += 4) onEvent(ev[i], ev[i + 1], ev[i + 2], ev[i + 3]);
+  if (!running) return;
+  if (st.wave > unlocked) { unlocked = st.wave; store.set('unlocked', unlocked); }
+  sendInput();
+  rhythm();
+  drawHud();
+}
+
+// ---- boot ----
+let wasm = null;
+setTouch(touch);
+drawPrefs();
+drawWaves();
+applyRes();
+async function boot() {
+  const probe = document.createElement('canvas').getContext('webgl2');
+  if (!probe) throw new Error('Trình duyệt này không có WebGL2.');
+  probe.getExtension('WEBGL_lose_context')?.loseContext();
+  const mod = await import('./game.js');
+  const reply = await fetch('./game_bg.wasm');
+  if (!reply.ok) throw new Error('Không tải được game (' + reply.status + ').');
+  const size = WASM_SIZE, reader = reply.body.getReader(), parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    $('bar').firstElementChild.style.width = clamp(got / size * 100, 0, 100) + '%';
+    text($('go'), `Đang tải ${(got / 1e6).toFixed(1)} MB`);
+  }
+  text($('go'), 'Đang khởi động…');
+  await mod.default({ module_or_path: await new Blob(parts).arrayBuffer() });
+  wasm = mod;
+  wasm.start_wave(pick);
+  wasm.start(touch);
+  wallsData = wasm.walls();
+  requestAnimationFrame(frame);
+  $('bar').classList.add('off');
+  $('go').disabled = false;
+  text($('go'), pick ? `Chơi tiếp đợt ${pick + 1}` : 'Vào chơi');
+  $('go').onclick = () => { begin(pick); resume(); };
+  drawWaves();
+  window.__ready = true;
+}
+boot().catch(e => {
+  console.error(e);
+  $('bar').classList.add('off');
+  text($('go'), 'Không chạy được');
+  text($('lead'), e.message || String(e));
+});
+</script>
+</body>
+</html>
