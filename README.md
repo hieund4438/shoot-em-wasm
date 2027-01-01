@@ -1,6 +1,6 @@
 # Shoot 'em WASM
 
-A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). The menu and HUD around it use [Leptos](https://leptos.dev) 0.8. No server needed.
+A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). The menu and HUD around it use [Leptos](https://leptos.dev) 0.8. Playing alone needs no server, and a small one lets up to ten people play the bomb mode over a local network. For Windows there is also a desktop app, which needs no browser and plays in the same matches.
 
 ## Game modes
 
@@ -26,6 +26,34 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 
 Get `shoot-em-wasm.html` from the [latest release](https://github.com/hieund4438/shoot-em-wasm/releases/latest) and open it in a desktop browser with WebGL2, such as Chrome, Edge or Firefox. It is the whole game in one file, with nothing to install, and it also works offline.
 
+## Desktop app
+
+`shoot-em.exe` is a native Windows program that plays the bomb mode, alone with bots or over a local network. The other two modes are only in the browser so far.
+
+- **Host a match on this computer** starts a match and shows its address. Others join from the desktop app or open the address in a browser.
+- To join, type the address that the host sees, such as `192.168.1.5:8080`, and choose **Join**. A server started with `shoot-em-lan` works too.
+- Everybody needs the same version of the game.
+- Keys are the same as in the browser. In the shop, press a number to buy and Enter when you are done. F11 switches fullscreen.
+- `--host` and `--join <address>` skip the first screen.
+
+The notes about Windows warnings, the firewall and guest Wi-Fi below apply here as well.
+
+## Play over a local network
+
+One computer runs the server, and everybody plays in a browser or in the desktop app. Nothing else has to be installed.
+
+1. Start `shoot-em-lan` (`shoot-em-lan.exe` on Windows). It opens the game on that computer and prints addresses such as `http://192.168.1.5:8080`.
+2. Other players on the same network open one of those addresses. If there are several, the first is the likeliest to work.
+3. Everybody enters a name and joins a team, and anyone who is in can start the match. Bots take the free places.
+
+People can join during a match, and when somebody leaves, a bot takes over. A round starts once everybody has pressed the ready button, or after 15 seconds. The match does not stop while somebody has the menu open.
+
+- **Windows** may warn about an unknown app, because the program is not signed: choose **More info**, then **Run anyway**. When the firewall asks, allow access on private networks.
+- Guest Wi-Fi often keeps devices from reaching each other.
+- Tilt aiming does not work this way, because browsers allow it only on secure pages.
+- Anyone on the network can join, and there is no password. The server is not meant for the open internet.
+- `--port 9000` picks a port, and `--no-open` keeps the browser closed.
+
 ## Build and run
 
 You need Rust and Node.js, and Bash to run the build script.
@@ -43,6 +71,8 @@ Then open the address that `http-server` prints.
 - If `wasm-opt` from [Binaryen](https://github.com/WebAssembly/binaryen) is on your `PATH`, release builds use it to shrink the file. This step is slow.
 - `node package.mjs` packs `dist/` into the single file that releases offer.
 - Tilt aiming needs a secure page (HTTPS or localhost).
+- `cargo run --release -p server` starts the LAN server. It contains the page from `dist/`, so run `build.sh` first. To build the `.exe` on Linux, install `mingw-w64`, run `rustup target add x86_64-pc-windows-gnu` and add `--target x86_64-pc-windows-gnu` to `cargo build --release -p server`.
+- `cargo run --release -p desktop` starts the desktop app. It also contains the page from `dist/`, for the browsers that join a match it hosts, and its `.exe` is built the same way with `-p desktop`. On Linux it needs the ALSA development files (`libasound2-dev` on Debian and Ubuntu).
 
 ## Project layout
 
@@ -52,18 +82,21 @@ Then open the address that `http-server` prints.
 | `sim/src/io.rs` | Arena mode: map, bots, guns, EXP and levels |
 | `sim/src/raid.rs` | Bomb mode: map, rounds, money, guns with recoil, and bots |
 | `sim/src/lib.rs`, `sim/src/level.rs` | Time-loop mode, plus the movement shared by all modes |
-| `game/` | Bevy rendering |
+| `sim/src/lan.rs` | What the LAN server and the players' pages or desktop apps send each other |
+| `server/` | The LAN server: offers the page, and runs the match at 60 ticks per second |
+| `game/` | Bevy rendering, and what a HUD has to show |
 | `app/` | The page, in Leptos: menu, HUD, controls and sound. This is the crate that gets compiled to WebAssembly. |
+| `desktop/` | The desktop app: menu, HUD, controls and sound with Bevy and without a browser |
 | `web/` | HTML with the loading screen, and the style sheet |
 
 ## Tests
 
 ```sh
-cargo test --release -p sim -- --nocapture
+cargo test --release -p sim -p server -p desktop -- --nocapture
 ```
 
 Three of the tests let bots play the game and print the results, which helps with balancing: how many loops each wave takes, how long it takes to reach levels 5, 10, 15, 20 and 25, and how bomb-mode rounds end.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The fonts in `desktop/fonts/` are under the SIL Open Font License, which is included there.

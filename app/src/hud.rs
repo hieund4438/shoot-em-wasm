@@ -1,10 +1,13 @@
 //! What is drawn over the game while playing.
 
-use game::{Mode, Tag};
+use game::{
+    Mode, Tag,
+    status::{Me, RaidView, on_screen},
+};
 use leptos::prelude::*;
 use sim::{
-    DT, Kind, MAX_LOOPS, Phase, Sim, io,
-    raid::{self, Bomb, Raid, SHOP, SITE, SITES, Stage, TEAM},
+    Kind, MAX_LOOPS, Phase, Sim, io,
+    raid::{self, Bomb, Raid, SHOP, SITE, SITES, TEAM},
 };
 use wasm_bindgen::JsCast;
 use web_sys::CanvasRenderingContext2d;
@@ -13,21 +16,6 @@ use crate::{
     js,
     state::{App, use_app},
 };
-
-/// The player, in either mode.
-#[derive(Clone, PartialEq, Default)]
-pub struct Me {
-    pub hp: u32,
-    /// Only the arena shows it.
-    pub max_hp: Option<u32>,
-    pub low: bool,
-    pub armor: u32,
-    /// `None` while reloading.
-    pub ammo: Option<u32>,
-    pub aimed: bool,
-    /// How far shots can stray, in tenths of a percent of the screen height.
-    pub spread: u32,
-}
 
 #[derive(Clone, PartialEq, Default)]
 pub struct ArenaView {
@@ -48,24 +36,6 @@ pub struct LoopView {
     pub wave: usize,
     pub attempt: usize,
     pub enemies: usize,
-}
-
-#[derive(Clone, PartialEq, Default)]
-pub struct RaidView {
-    /// The player's team first, as in all pairs here.
-    pub score: [u32; 2],
-    pub alive: [usize; 2],
-    pub round: u32,
-    pub attacking: bool,
-    pub clock: String,
-    /// The bomb is ticking or time is running out.
-    pub urgent: bool,
-    pub bomb: &'static str,
-    pub money: u32,
-    /// What the player can do here with the bomb, and the share already done.
-    pub job: Option<(bool, f32)>,
-    /// While the shop is open: what can be bought.
-    pub shop: Option<[bool; SHOP.len()]>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -93,11 +63,6 @@ fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T) {
     if signal.with_untracked(|old| *old != value) {
         signal.set(value);
     }
-}
-
-/// An angle around the crosshair in the unit of [`Me::spread`].
-fn on_screen(angle: f32, tan_y: f32) -> u32 {
-    if tan_y > 0.0 { (angle / tan_y * 500.0) as u32 } else { 0 }
 }
 
 impl Hud {
@@ -167,43 +132,9 @@ impl Hud {
         });
     }
 
-    pub fn show_raid(&self, r: &Raid, tan_y: f32) {
-        let u = &r.units[r.watched()];
-        put(self.me, Me {
-            hp: u.hp.ceil() as u32,
-            max_hp: None,
-            low: u.hp <= 30.0,
-            armor: u.armor.ceil() as u32,
-            ammo: (u.reload == 0).then_some(u.ammo),
-            aimed: r.stage != Stage::Buy && r.aimed(r.watched()),
-            spread: on_screen(u.spread(), tan_y),
-        });
-        let fuse = match r.bomb {
-            Bomb::Planted { left, .. } => Some(left),
-            _ => None,
-        };
-        let secs = (fuse.unwrap_or(r.left) as f32 * DT).ceil() as u32;
-        let attacking = r.attacking(0);
-        put(self.raid, RaidView {
-            score: r.score,
-            alive: [r.alive(0), r.alive(1)],
-            round: r.round,
-            attacking,
-            clock: if r.stage == Stage::Over { "–".into() } else { format!("{}:{:02}", secs / 60, secs % 60) },
-            urgent: fuse.is_some() || r.stage == Stage::Live && secs <= 10,
-            bomb: match r.bomb {
-                Bomb::Planted { .. } => "Bomb planted",
-                Bomb::Defused(_) => "Bomb defused",
-                Bomb::Exploded(_) => "Bomb exploded",
-                Bomb::Carried(0) => "You have the bomb",
-                Bomb::Dropped(_) if attacking => "Bomb dropped",
-                _ if attacking => "Attack",
-                _ => "Defend",
-            },
-            money: r.units[0].money,
-            job: r.job(0).map(|all| (attacking, r.units[0].work as f32 / all as f32)),
-            shop: (r.stage == Stage::Buy).then(|| SHOP.map(|item| r.can_buy(0, item))),
-        });
+    pub fn show_raid(&self, r: &Raid, ready: Option<(u32, u32)>, tan_y: f32) {
+        put(self.me, Me::in_raid(r, tan_y));
+        put(self.raid, RaidView::new(r, ready));
     }
 }
 
@@ -227,7 +158,7 @@ pub fn HudView() -> impl IntoView {
         let health = move || format!("width:{:.0}%", tag.get().map_or(0.0, |t| t.health * 100.0));
         view! {
             <div class="tag" style=style>
-                <span>{io::NAMES[fighter]} {level}</span>
+                <span>{move || app.names.with(|n| n[fighter].clone())} {level}</span>
                 <u><i style=health></i></u>
             </div>
         }
@@ -310,18 +241,11 @@ fn RaidPanel() -> impl IntoView {
     };
     let item = move |i: usize| {
         let closed = move || !shop.get().is_some_and(|s| s[i]);
-        let buy = move |_| {
-            game::with(|g| g.raid.buy(0, SHOP[i]));
-        };
         view! {
-            <button disabled=closed on:click=buy><u>{i + 1}</u><span>{SHOP[i].name()}</span><b>"$" {SHOP[i].price()}</b></button>
+            <button disabled=closed on:click=move |_| game::buy(i)><u>{i + 1}</u><span>{SHOP[i].name()}</span><b>"$" {SHOP[i].price()}</b></button>
         }
     };
-    let task = move || v.with(|v| if v.attacking {
-        "Attack: plant the bomb at A or B, or take everyone down."
-    } else {
-        "Defend: keep the bomb from going off at A or B."
-    });
+    let task = move || v.with(RaidView::task);
     let job = move || v.with(|v| v.job.map(|(plant, _)| match (plant, app.touch.get()) {
         (true, false) => "Hold E to plant the bomb",
         (false, false) => "Hold E to defuse the bomb",
@@ -343,8 +267,12 @@ fn RaidPanel() -> impl IntoView {
         <div id="shop" class="rd" class:off=move || shop.get().is_none()>
             <p>{task}</p>
             <div>{(0..SHOP.len()).map(item).collect_view()}</div>
-            <button id="ready" on:click=move |_| game::with(|g| g.raid.ready())>
-                "Start the round" {move || (!app.touch.get()).then_some(" (Enter)")}
+            <button id="ready" on:click=move |_| game::ready()>
+                {move || v.with(|v| match v.ready {
+                    Some((ready, all)) => format!("Ready: {ready} of {all}"),
+                    None => "Start the round".into(),
+                })}
+                {move || (!app.touch.get()).then_some(" (Enter)")}
             </button>
         </div>
     }

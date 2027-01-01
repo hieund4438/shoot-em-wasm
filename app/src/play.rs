@@ -6,7 +6,7 @@ use game::{Heard, Mode};
 use leptos::prelude::*;
 use sim::{
     Event, LoopEnd, MAX_LOOPS, Phase, io,
-    raid::{HALF_TIME, Stage, Why},
+    raid::Stage,
 };
 use web_sys::{BiquadFilterType as Filter, OscillatorType as Wave};
 
@@ -120,10 +120,11 @@ fn frame(app: App) {
         happen(app, h);
     }
     if !app.running.get_untracked() {
-        return;
+        return app.lan.send_frame(false);
     }
     let auto_fire = app.auto_fire.get_untracked();
     app.controls.update_value(|c| c.send(auto_fire));
+    app.lan.send_frame(true);
     match app.mode.get_untracked() {
         Mode::Arena => show_arena(app),
         Mode::Loop => show_loop(app),
@@ -155,13 +156,15 @@ fn show_arena(app: App) {
 fn show_raid(app: App) {
     let (stage, down, killer, gun, watched) = game::with(|g| {
         let r = &g.raid;
-        app.hud.show_raid(r, g.lens.tan_y);
-        (r.stage, !r.units[0].alive(), r.killer, r.units[r.killer].arm().gun.name, r.watched())
+        app.hud.show_raid(r, g.lan.as_ref().map(|l| l.mirror.ready), g.lens.tan_y);
+        let killer = r.units[0].killer;
+        (r.stage, !r.units[0].alive(), killer, killer.map(|k| r.units[k].arm().gun.name), r.watched())
     });
     app.hud.tags.set(game::tags());
     if stage == Stage::Live && down {
-        let big = if killer == 0 { "You are down".into() } else { format!("{} got you", io::NAMES[killer]) };
-        let small = if watched > 0 { format!("{gun}. Watching {}", io::NAMES[watched]) } else { String::new() };
+        let big = killer.map_or("You are down".into(), |k| format!("{} got you", app.name(k)));
+        let gun = gun.map(|g| format!("{g}. ")).unwrap_or_default();
+        let small = if watched > 0 { format!("{gun}Watching {}", app.name(watched)) } else { String::new() };
         app.hud.say(big, small);
     } else {
         say_banner(app);
@@ -277,15 +280,7 @@ fn level_up(app: App, level: u32) {
 }
 
 fn round_over(app: App, won: bool) {
-    let why = game::with(|g| match g.raid.last {
-        Some((_, Why::Exploded)) => "The bomb went off.",
-        Some((_, Why::Defused)) => "The bomb was defused.",
-        Some((_, Why::TimeUp)) => "Time ran out before the bomb was planted.",
-        _ if won => "All opponents are down.",
-        _ => "Your team is down.",
-    });
-    let swap = game::with(|g| g.raid.round == HALF_TIME);
-    let small = if swap { format!("{why} The teams swap sides.") } else { why.into() };
+    let small = game::with(|g| game::status::round_end(&g.raid, won));
     app.live.update_value(|l| l.banner(if won { "Round won" } else { "Round lost" }, small, 4000.0));
     if won {
         sound::chime(&[523.0, 659.0, 784.0], 110, 0.3, 0.2);
@@ -370,17 +365,24 @@ fn happen(app: App, Heard { event, pan, dist }: Heard) {
         }
         Event::Frag { killer: 0, victim, xp } => {
             let prize = if app.arena() { format!("+{xp} EXP") } else { format!("+${xp}") };
-            news(app, format!("{} down: {prize}", io::NAMES[victim]), true);
+            news(app, format!("{} down: {prize}", app.name(victim)), true);
         }
         Event::Frag { victim: 0, .. } => {}
         Event::Frag { killer, victim, .. } => {
-            news(app, format!("{} took down {}", io::NAMES[killer], io::NAMES[victim]), false);
+            news(app, format!("{} took down {}", app.name(killer), app.name(victim)), false);
         }
         Event::Orb => tone(900.0, 1500.0, 0.07, 0.1, Wave::Triangle, 0.0),
         Event::RoundStart => {
             app.face_forward();
             app.live.update_value(Live::clear_text);
             app.hud.feed.update(Vec::clear);
+            if app.lan.on.get_untracked() && !app.running.get_untracked() && app.menu.get_untracked() != Menu::Paused {
+                // Somebody started a match, and everybody in it goes along.
+                app.resume();
+                if !app.touch.get_untracked() {
+                    app.live.update_value(|l| l.banner("", "Click once so that the mouse stays in the game.", 6000.0));
+                }
+            }
             tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, 0.0);
         }
         Event::Beep { .. } => tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, pan),

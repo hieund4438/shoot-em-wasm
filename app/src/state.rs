@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use game::Mode;
 use leptos::{html, prelude::*};
-use sim::Phase;
+use sim::{Phase, lan::ToServer};
 
 use crate::{
     controls::Controls,
-    fullscreen, hud, js, play::Live, sound,
+    fullscreen, hud, js, lan, play::Live, sound,
     store::{self, Saved},
     tilt,
 };
@@ -49,6 +49,9 @@ pub struct App {
     pub menu: RwSignal<Menu>,
     pub note: RwSignal<&'static str>,
     pub hud: hud::Hud,
+    /// What the fighters are called, the player first.
+    pub names: RwSignal<Vec<String>>,
+    pub lan: lan::Lan,
     /// Render resolution relative to the screen's.
     pub scale: RwSignal<f64>,
     pub map: NodeRef<html::Canvas>,
@@ -79,6 +82,8 @@ impl App {
             menu: RwSignal::new(Menu::Start),
             note: RwSignal::new(""),
             hud: hud::Hud::new(),
+            names: RwSignal::new(lan::default_names()),
+            lan: lan::Lan::new(),
             scale: RwSignal::new(live.scale()),
             map: NodeRef::new(),
             controls: StoredValue::new_local(Controls::default()),
@@ -88,6 +93,11 @@ impl App {
 
     pub fn arena(&self) -> bool {
         self.mode.get_untracked() == Mode::Arena
+    }
+
+    /// What fighter `i` is called.
+    pub fn name(&self, i: usize) -> String {
+        self.names.with_untracked(|n| n[i].clone())
     }
 
     // ---- starting and stopping ----
@@ -139,21 +149,32 @@ impl App {
     /// The button at the top of the menu.
     pub fn go(&self) {
         match self.menu.get_untracked() {
+            // Play goes on when the server says so.
+            Menu::MatchOver(_) if self.lan.on.get_untracked() => return self.lan.send(&ToServer::Start),
+            // The arena waits behind this menu, and nobody can be in two games.
+            Menu::Start => lan::leave(*self),
             Menu::OutOfLoops => game::retry_wave(),
             Menu::Won(_) => self.begin_loop(0),
             Menu::MatchOver(_) => self.begin_raid(),
-            Menu::Start | Menu::Paused => {}
+            Menu::Paused => {}
         }
         self.resume();
     }
 
     pub fn begin_loop(&self, wave: usize) {
+        lan::leave(*self);
         self.live.update_value(|l| l.first_wave = wave);
         game::start_wave(wave);
         self.enter_mode(Mode::Loop);
     }
 
     pub fn begin_arena(&self) {
+        lan::leave(*self);
+        self.show_arena();
+    }
+
+    /// Put the arena on the screen, with the player's saved level.
+    pub fn show_arena(&self) {
         let Saved { level, xp } = self.saved.get_untracked().unwrap_or_default();
         game::start_arena(level, xp, (js_sys::Math::random() * 1e9) as u32);
         self.enter_mode(Mode::Arena);
@@ -161,12 +182,17 @@ impl App {
     }
 
     pub fn begin_raid(&self) {
+        lan::leave(*self);
         game::start_raid((js_sys::Math::random() * 1e9) as u32);
         self.enter_mode(Mode::Raid);
         self.face_forward();
     }
 
-    fn enter_mode(&self, mode: Mode) {
+    pub fn enter_mode(&self, mode: Mode) {
+        if game::with(|g| g.lan.is_none()) {
+            self.lan.on.set(false);
+            self.names.set(lan::default_names());
+        }
         self.mode.set(mode);
         self.rewinding.set(false);
         self.hud.feed.update(Vec::clear);
@@ -191,7 +217,8 @@ impl App {
         let yaw = game::with(|g| match g.mode {
             Mode::Loop => g.sim.player.yaw,
             Mode::Arena => g.io.who[0].yaw,
-            Mode::Raid => g.raid.units[0].yaw,
+            // Newer news from a LAN server may already have overwritten the unit.
+            Mode::Raid => g.input.yaw,
         });
         self.controls.update_value(|c| {
             c.yaw = yaw as f64;

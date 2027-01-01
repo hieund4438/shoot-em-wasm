@@ -14,7 +14,8 @@ pub struct BombView;
 #[derive(Component)]
 pub struct Lamp;
 
-const LETTERS: [[&str; 5]; 2] = [[" # ", "# #", "###", "# #", "# #"], ["## ", "# #", "## ", "# #", "## "]];
+/// The names of the sites, as pixels.
+pub const LETTERS: [[&str; 5]; 2] = [[" # ", "# #", "###", "# #", "# #"], ["## ", "# #", "## ", "# #", "## "]];
 
 pub fn setup(cmd: &mut Commands, kit: &Kit, root: Entity) {
     let mut block = |m: &Handle<StandardMaterial>, at: Vec3, size: Vec3| {

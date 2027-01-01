@@ -125,3 +125,14 @@ input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
 .touch #money{bottom:auto;top:calc(clamp(92px,21vmin,150px) + 16px);left:10px}
 @media(max-width:480px){#shop div{grid-template-columns:repeat(2,minmax(0,1fr))}.touch #money{top:206px}#map{top:104px}#board{top:206px}#feed{max-width:80vw;bottom:270px}#fullBtn{right:10px;top:64px}}
 @media(prefers-reduced-motion:reduce){#back{background:#2fd6d033}#flash{display:none}}
+
+/* LAN */
+#lan{display:grid;gap:12px;border-block:2px solid #2b0d1c33;padding-block:14px}
+#lan input{font:600 16px "Be Vietnam Pro",sans-serif;min-height:44px;width:min(220px,50vw);padding:0 10px;border:2px solid var(--ink);background:#ffe9cf;color:var(--ink);user-select:text;-webkit-user-select:text}
+#teams{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#teams>div{display:grid;gap:6px;align-content:start}
+h3{font-size:17px;margin:0}
+#teams ul{margin:0;padding:0;list-style:none;font-size:15px;font-weight:600}
+#teams li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#teams .bot{font-weight:400;opacity:.65}
+#teams .me{color:var(--red)}

@@ -4,8 +4,10 @@
 //! the tick, so a recorded run that killed an enemy at second 5 kills it again at second 5.
 
 pub use glam::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 pub mod io;
+pub mod lan;
 pub mod level;
 pub mod raid;
 pub use level::{Kind, Spec, solids, waves};
@@ -33,7 +35,7 @@ pub struct Solid {
     pub max: Vec3,
 }
 
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 pub struct Input {
     /// x = right, y = forward, length <= 1
     pub mv: Vec2,
@@ -68,13 +70,13 @@ pub enum Phase {
     Won,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum LoopEnd {
     Time,
     Death,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     Shot { from: Vec3, to: Vec3, ghost: bool },
     Hit { at: Vec3, ghost: bool },
