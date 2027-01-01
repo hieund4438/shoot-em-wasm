@@ -201,27 +201,37 @@ impl Room {
     /// Move the match on by a tick and tell everybody what changed.
     pub fn step(&mut self) {
         let was_playing = self.playing();
-        if let Some(raid) = self.raid.as_mut().filter(|_| was_playing) {
-            let mut inputs = [Input::default(); UNITS];
-            for p in &mut self.people {
-                if let Some(i) = p.place {
-                    inputs[i] = p.take_input();
-                }
-            }
+        if let Some(raid) = &mut self.raid {
             let seated = || self.people.iter().filter(|p| p.place.is_some());
             let ready = (seated().filter(|p| p.ready).count() as u32, seated().count() as u32);
-            if raid.stage == Stage::Buy && ready.0 == ready.1 {
-                raid.ready();
+            if was_playing {
+                let mut inputs = [Input::default(); UNITS];
+                for p in &mut self.people {
+                    if let Some(i) = p.place {
+                        inputs[i] = p.take_input();
+                    }
+                }
+                if raid.stage == Stage::Buy && ready.0 == ready.1 {
+                    raid.ready();
+                }
+                let round = raid.round;
+                raid.step_all(&inputs);
+                for p in &mut self.people {
+                    let Some(i) = p.place else { continue };
+                    p.ready &= raid.stage == Stage::Buy;
+                    if raid.round != round {
+                        p.enter(raid.units[i].yaw);
+                    } else {
+                        p.events.extend(raid.events_for(i));
+                    }
+                }
+                raid.events.clear();
             }
-            let round = raid.round;
-            raid.step_all(&inputs);
             for p in &mut self.people {
                 let Some(i) = p.place else { continue };
-                p.ready &= raid.stage == Stage::Buy;
-                if raid.round != round {
-                    p.enter(raid.units[i].yaw);
-                } else {
-                    p.events.extend(raid.events_for(i));
+                // Once the match is over, only those who have not heard of it yet get another picture.
+                if !was_playing && !p.events.iter().any(|e| matches!(e, Event::MatchOver)) {
+                    continue;
                 }
                 // Somebody whose connection is stuck gets the events later, with a newer picture.
                 if let Ok(slot) = p.out.try_reserve() {
@@ -232,7 +242,6 @@ impl Room {
                     p.events.drain(..250);
                 }
             }
-            raid.events.clear();
         }
         if was_playing != self.playing() {
             self.tell_lobby();
@@ -437,6 +446,9 @@ mod tests {
             ticks += 1;
             assert!(ticks < HZ * 60 * 60);
         }
+        // The connection may have been stuck at the very end.
+        b.read();
+        room.step();
         b.read();
         for p in [&a, &b] {
             let rounds = p.raid.score[0] + p.raid.score[1];
