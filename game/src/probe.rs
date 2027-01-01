@@ -175,6 +175,16 @@ pub fn raid_places() -> Vec<f32> {
     })
 }
 
+/// Leaves a gun in front of the player, by index in the bomb mode's list of weapons.
+#[wasm_bindgen]
+pub fn raid_drop(arm: usize, ahead: f32) {
+    use sim::raid::{Drop, Loaded};
+    with(|g| {
+        let pos = g.raid.units[0].pos + sim::dir(g.input.yaw, 0.0) * ahead;
+        g.raid.drops.push(Drop { pos, gun: Loaded { arm, ammo: 5 } });
+    });
+}
+
 /// Puts an opponent in front of the player, this many metres away and with its back turned.
 #[wasm_bindgen]
 pub fn raid_foe(ahead: f32) {

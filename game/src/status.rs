@@ -91,6 +91,8 @@ pub struct RaidView {
     pub money: u32,
     /// What the player can do here with the bomb, and the share already done.
     pub job: Option<(bool, f32)>,
+    /// The gun that the player can pick up here.
+    pub offer: Option<&'static str>,
     /// While the shop is open: what can be bought.
     pub shop: Option<[bool; SHOP.len()]>,
     /// On a LAN server: how many people are done shopping, and how many there are.
@@ -123,6 +125,7 @@ impl RaidView {
             },
             money: r.units[0].money,
             job: r.job(0).map(|all| (attacking, r.units[0].work as f32 / all as f32)),
+            offer: r.offer(0).map(|k| ARMS[r.drops[k].gun.arm].gun.name),
             shop: (r.stage == Stage::Buy).then(|| SHOP.map(|item| r.can_buy(0, item))),
             ready,
         }
