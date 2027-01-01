@@ -97,6 +97,7 @@ impl Controls {
         }
         let input = Input {
             mv: Vec2::new(x as f32, y as f32),
+            slow: self.held.contains("ShiftLeft") || self.held.contains("ShiftRight"),
             yaw: self.yaw as f32,
             pitch: self.pitch as f32,
             fire: fire && !self.wait,

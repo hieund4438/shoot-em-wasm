@@ -1,12 +1,12 @@
 //! What happens in the match becomes sound, banners and flashes.
 
 use bevy::prelude::*;
-use game::{Heard, status};
+use game::{Heard, ears, status};
 use sim::{Event, io};
 
 use crate::{
     session::Session,
-    sound::{Filter, Synth, Wave},
+    sound::{Filter, HEAD, Synth, Wave},
 };
 
 /// A line in the middle, or something that lights up, until its time is over.
@@ -82,50 +82,57 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
     show.pass(time.delta_secs());
     // Shotguns send one event per pellet, and ten fighters are loud: a few per frame is plenty.
     let (mut own_shots, mut other_shots) = (0, 0);
-    for Heard { event, pan, dist } in game::with(|g| std::mem::take(&mut g.heard)) {
+    for Heard { event, at, bearing, dist } in game::with(|g| std::mem::take(&mut g.heard)) {
         let vol = (1.2 - dist / 40.0).clamp(0.15, 1.0);
         match event {
             Event::Shot { ghost: true, .. } => {
                 other_shots += 1;
                 if other_shots <= 3 {
-                    synth.noise(1300.0, 0.08, 0.2 * vol * vol, pan, Filter::Low);
+                    synth.noise(1300.0, 0.08, 0.2 * vol * vol, at, Filter::Low);
                 }
             }
             Event::Shot { ghost: false, .. } => {
                 own_shots += 1;
                 if own_shots == 1 {
                     let (hiss, thump, len, vol) = status::VOICE[game::with(|g| g.raid.units[0].arm().model)];
-                    synth.noise(hiss, len as f32 + 0.03, vol, 0.0, Filter::Low);
-                    synth.tone(thump, 50.0, len as f32, vol * 0.8, Wave::Saw, 0.0);
+                    synth.noise(hiss, len as f32 + 0.03, vol, HEAD, Filter::Low);
+                    synth.tone(thump, 50.0, len as f32, vol * 0.8, Wave::Saw, HEAD);
                 }
             }
             Event::Slash { ghost, .. } => {
                 let vol = if ghost { 0.5 * vol * vol } else { 0.3 };
-                synth.noise(2400.0, 0.13, vol, if ghost { pan } else { 0.0 }, Filter::High);
+                synth.noise(2400.0, 0.13, vol, if ghost { at } else { HEAD }, Filter::High);
             }
-            Event::Swap => synth.noise(3000.0, 0.05, 0.2, 0.0, Filter::High),
+            Event::Swap => synth.noise(3000.0, 0.05, 0.2, HEAD, Filter::High),
             Event::Hit { ghost: false, .. } => {
                 (show.hit, show.killed) = (Fade::new(0.18), false);
-                synth.tone(1250.0, 900.0, 0.05, 0.14, Wave::Square, 0.0);
+                synth.tone(1250.0, 900.0, 0.05, 0.14, Wave::Square, HEAD);
             }
             Event::Kill { ghost, .. } => {
                 if !ghost {
                     (show.hit, show.killed) = (Fade::new(0.38), true);
                 }
-                synth.noise(700.0, 0.4, 0.55 * vol, pan, Filter::Low);
-                synth.tone(520.0, 60.0, 0.32, 0.25 * vol, Wave::Saw, pan);
+                synth.noise(700.0, 0.4, 0.55 * vol, at, Filter::Low);
+                synth.tone(520.0, 60.0, 0.32, 0.25 * vol, Wave::Saw, at);
             }
             Event::Hurt { .. } => {
-                synth.noise(420.0, 0.2, 0.6, 0.0, Filter::Low);
-                synth.tone(150.0, 60.0, 0.2, 0.4, Wave::Sine, 0.0);
-                (show.hurt, show.hurt_from) = (Fade::new(0.9), pan.atan2(dist));
+                synth.noise(420.0, 0.2, 0.6, HEAD, Filter::Low);
+                synth.tone(150.0, 60.0, 0.2, 0.4, Wave::Sine, HEAD);
+                (show.hurt, show.hurt_from) = (Fade::new(0.9), bearing);
             }
             Event::Reload => {
-                synth.noise_later(0.12, 3500.0, 0.05, 0.25, 0.0, Filter::High);
-                synth.noise_later(0.78, 2500.0, 0.07, 0.35, 0.0, Filter::High);
+                synth.noise_later(0.12, 3500.0, 0.05, 0.25, HEAD, Filter::High);
+                synth.noise_later(0.78, 2500.0, 0.07, 0.35, HEAD, Filter::High);
             }
-            Event::Jump => synth.tone(180.0, 320.0, 0.1, 0.07, Wave::Sine, 0.0),
-            Event::Died { .. } => synth.tone(300.0, 50.0, 0.8, 0.35, Wave::Saw, 0.0),
+            Event::Jump => synth.tone(180.0, 320.0, 0.1, 0.07, Wave::Sine, HEAD),
+            Event::Step { who, loud, .. } => {
+                if let Some((vol, pitch)) = ears::step(who, at, loud, dist) {
+                    synth.noise(900.0 * pitch, 0.08, vol, at, Filter::Low);
+                    synth.noise(3600.0 * pitch, 0.04, vol * 0.4, at, Filter::High);
+                    synth.tone(120.0 * pitch, 60.0, 0.06, vol * 0.6, Wave::Sine, at);
+                }
+            }
+            Event::Died { .. } => synth.tone(300.0, 50.0, 0.8, 0.35, Wave::Saw, HEAD),
             Event::Frag { killer: 0, victim, xp } => {
                 show.note(format!("{} down: +${xp}", session.names[victim]), true);
             }
@@ -136,18 +143,18 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
             Event::RoundStart => {
                 session.round_starts();
                 *show = Show { flash: Fade::new(0.5), ..default() };
-                synth.tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, 0.0);
+                synth.tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, HEAD);
             }
-            Event::Beep { .. } => synth.tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, pan),
+            Event::Beep { .. } => synth.tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, at),
             Event::Planted { .. } => {
                 synth.chime(&[988.0, 988.0, 1318.0], 0.13, 0.12, 0.2);
                 show.say("The bomb is planted", "", 2.2);
             }
-            Event::Defused { .. } => synth.tone(1318.0, 660.0, 0.3, 0.2, Wave::Triangle, 0.0),
+            Event::Defused { .. } => synth.tone(1318.0, 660.0, 0.3, 0.2, Wave::Triangle, HEAD),
             Event::Exploded { .. } => {
                 let vol = vol.max(0.4);
-                synth.noise(260.0, 1.0, 0.9 * vol, pan, Filter::Low);
-                synth.tone(110.0, 28.0, 0.9, 0.7 * vol, Wave::Sine, pan);
+                synth.noise(260.0, 1.0, 0.9 * vol, at, Filter::Low);
+                synth.tone(110.0, 28.0, 0.9, 0.7 * vol, Wave::Sine, at);
             }
             Event::RoundOver { won } => {
                 let why = game::with(|g| status::round_end(&g.raid, won));

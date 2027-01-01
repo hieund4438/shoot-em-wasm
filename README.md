@@ -10,11 +10,16 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 
 In the arena and the bomb mode you always have a knife. It reaches two metres, takes down almost anyone with one stab in the back, and lets you run faster while you hold it.
 
+## Sound
+
+Wear headphones: shots, steps and the bomb come from where they happen, in front or behind, above or below. In the arena and the bomb mode, running can be heard from up to 26 metres away. Walking is much quieter, a knife in hand helps too, and a landing after a jump is the loudest step of all. Bots do not listen.
+
 ## Controls
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
 | Move | WASD or arrow keys | Drag on the left side |
+| Walk quietly | Hold Shift | Drag only a little |
 | Aim | Mouse | Drag on the right side, or tilt the phone (turn it on in the menu) |
 | Shoot | Left click | Fire button, or automatic when aimed at a target |
 | Jump | Space | Jump button |

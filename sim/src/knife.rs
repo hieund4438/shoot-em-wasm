@@ -10,6 +10,8 @@ pub const REACH: f32 = 2.0;
 pub const GAP: u32 = 28;
 /// Running speed with it, compared to a pistol.
 pub const PACE: f32 = 1.12;
+/// How loud steps are with it, compared to any gun.
+pub(crate) const HUSH: f32 = 0.6;
 /// Share of a full health bar that a slash takes.
 pub(crate) const CUT: f32 = 0.45;
 /// How much worse it is from behind.

@@ -29,6 +29,8 @@ const SPEED: f32 = 7.8;
 const RADIUS: f32 = 0.35;
 const HEIGHT: f32 = 1.8;
 const STEP: f32 = 0.45;
+/// Share of the speed that is left when walking on purpose.
+const SLOW: f32 = 0.5;
 const REWIND_TICKS: f32 = 80.0;
 const CLEAR_TICKS: u32 = 150;
 
@@ -46,6 +48,8 @@ pub struct Input {
     pub pitch: f32,
     pub fire: bool,
     pub jump: bool,
+    /// Walk instead of run, which is hard to hear.
+    pub slow: bool,
     pub reload: bool,
     /// Fire by itself while the crosshair is on something that can be hurt (touch default).
     pub auto_fire: bool,
@@ -120,6 +124,8 @@ pub enum Event {
     /// Another weapon is in hand.
     Swap,
     Jump,
+    /// A foot comes down, in the arena and the bomb mode. `loud` is 1 at a run.
+    Step { who: usize, at: Vec3, loud: f32 },
     LoopEnd(LoopEnd),
     LoopStart,
     WaveClear,
@@ -599,7 +605,7 @@ impl Body {
         let blocked = |p: Vec3| solids.iter().find(|s| overlaps(p, s)).copied();
         let mv = input.mv.clamp_length_max(1.0);
         let (s, c) = input.yaw.sin_cos();
-        let want = Vec3::new(c * mv.x - s * mv.y, 0.0, -s * mv.x - c * mv.y) * speed;
+        let want = Vec3::new(c * mv.x - s * mv.y, 0.0, -s * mv.x - c * mv.y) * speed * if input.slow { SLOW } else { 1.0 };
         let grip = if self.grounded { 0.22 } else { 0.06 };
         self.vel.x += (want.x - self.vel.x) * grip;
         self.vel.z += (want.z - self.vel.z) * grip;
@@ -648,6 +654,26 @@ impl Body {
         }
         jumped
     }
+}
+
+/// How loud the footstep is that ends this tick of moving from `old` to `new`, if one does. `since` counts the
+/// metres from one step to the next, and `full` is the speed of a run.
+fn footstep(since: &mut f32, old: &Body, new: &Body, full: f32) -> Option<f32> {
+    if !new.grounded {
+        return None;
+    }
+    if !old.grounded && old.vel.y < -5.0 {
+        *since = 0.0;
+        return Some(1.3);
+    }
+    let moved = (new.pos - old.pos).with_y(0.0).length();
+    let share = moved / DT / full;
+    *since += moved;
+    if *since < 0.9 + 1.5 * share {
+        return None;
+    }
+    *since = 0.0;
+    Some(0.2 + 0.8 * ((share - 0.55) / 0.35).clamp(0.0, 1.0))
 }
 
 /// Distance to the first wall or the floor.

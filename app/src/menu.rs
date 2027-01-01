@@ -99,7 +99,7 @@ pub fn MenuView() -> impl IntoView {
     };
     let keys = move || {
         let touch: &[_] = &[
-            ("Left side", "drag to move"),
+            ("Left side", "drag to move, a little to walk quietly"),
             ("Right side", "drag to aim"),
             ("Arrows button", "change weapons"),
             ("Bomb button", "bomb mode only: hold to plant or defuse, tap to pick up a gun"),
@@ -107,6 +107,7 @@ pub fn MenuView() -> impl IntoView {
         ];
         let desk: &[_] = &[
             ("WASD", "move"),
+            ("Shift", "hold to walk quietly"),
             ("Mouse", "aim and shoot"),
             ("Space", "jump"),
             ("R", "reload"),
