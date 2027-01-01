@@ -156,21 +156,3 @@ pub fn round_end(r: &Raid, won: bool) -> String {
 pub fn weapon(arm: usize) -> &'static str {
     ARMS[arm].gun.name
 }
-
-/// What the player's gun sounds like, by index in `sim::io::GUNS`: noise pitch, thump pitch, thump
-/// length, loudness.
-pub const VOICE: [(f32, f32, f64, f32); io::GUNS.len()] = [
-    (2600.0, 230.0, 0.1, 0.4),
-    (1500.0, 160.0, 0.18, 0.6),
-    (3200.0, 260.0, 0.06, 0.32),
-    (3000.0, 240.0, 0.07, 0.34),
-    (1100.0, 130.0, 0.26, 0.7),
-    (1900.0, 170.0, 0.1, 0.46),
-    (2300.0, 200.0, 0.09, 0.42),
-    (3100.0, 250.0, 0.06, 0.34),
-    (1200.0, 140.0, 0.18, 0.62),
-    (1500.0, 150.0, 0.13, 0.55),
-    (2200.0, 190.0, 0.08, 0.45),
-    (1700.0, 150.0, 0.09, 0.5),
-    (2800.0, 180.0, 0.05, 0.36),
-];

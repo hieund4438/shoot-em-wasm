@@ -532,7 +532,7 @@ impl Io {
         let (t, hit) = self.trace(i, o, d);
         let t_end = t.min(gun.range);
         let at = o + d * t_end;
-        self.events.push(Event::Shot { from: o, to: at, ghost: i != 0 });
+        self.events.push(Event::Shot { from: o, to: at, gun: gun_at(self.who[i].level), ghost: i != 0 });
         if let Some((j, part)) = hit.filter(|_| t <= gun.range) {
             self.hurt(i, j, gun.dmg * part, o, at);
         }

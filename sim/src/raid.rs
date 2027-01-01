@@ -1057,7 +1057,7 @@ impl Raid {
     fn shoot(&mut self, i: usize, o: Vec3, d: Vec3, gun: &Gun) {
         let (t, hit) = self.trace(i, o, d);
         let at = o + d * t.min(gun.range);
-        self.tell(To::By(i), Event::Shot { from: o, to: at, ghost: false });
+        self.tell(To::By(i), Event::Shot { from: o, to: at, gun: self.units[i].arm().model, ghost: false });
         if let Some((j, part)) = hit.filter(|_| t <= gun.range) {
             self.hurt(i, j, gun.dmg * part, o, at);
         }

@@ -111,7 +111,8 @@ pub enum LoopEnd {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
-    Shot { from: Vec3, to: Vec3, ghost: bool },
+    /// `gun` is its index in [`io::GUNS`], and 0 in the time loop.
+    Shot { from: Vec3, to: Vec3, gun: usize, ghost: bool },
     /// A swing with the knife, whether it hits or not.
     Slash { at: Vec3, ghost: bool },
     Hit { at: Vec3, ghost: bool },
@@ -489,7 +490,7 @@ impl Sim {
     fn shoot(&mut self, o: Vec3, d: Vec3, ghost: bool) {
         let (t, hit) = self.trace(o, d);
         let at = o + d * t;
-        self.events.push(Event::Shot { from: o, to: at, ghost });
+        self.events.push(Event::Shot { from: o, to: at, gun: 0, ghost });
         let Some(i) = hit else { return };
         if self.shielded(i, d) {
             self.events.push(Event::Blocked { at, ghost });
@@ -680,6 +681,20 @@ fn footstep(since: &mut f32, old: &Body, new: &Body, full: f32) -> Option<f32> {
 fn wall_dist(solids: &[Solid], o: Vec3, d: Vec3) -> f32 {
     let floor = if d.y < 0.0 { -o.y / d.y } else { 80.0 };
     solids.iter().filter_map(|s| ray_box(o, d, s)).fold(floor.min(80.0), f32::min)
+}
+
+/// How much stands in the way of a sound from `p` to an ear at `ear`, from 0 for nothing to 1 for walls
+/// all around. Sound also gets past the edges of things.
+pub fn muffled(solids: &[Solid], ear: Vec3, p: Vec3) -> f32 {
+    // Feet are on the floor, which is not in the way.
+    let p = p + Vec3::Y * 0.4;
+    let side = (p - ear).cross(Vec3::Y).normalize_or_zero();
+    let ways = [Vec3::ZERO, side, -side, Vec3::Y * 1.5];
+    let blocked = ways.into_iter().filter(|way| {
+        let d = p + *way - ear;
+        wall_dist(solids, ear, d.normalize_or(Vec3::Y)) < d.length() - 0.05
+    });
+    blocked.count() as f32 / ways.len() as f32
 }
 
 fn overlaps(p: Vec3, s: &Solid) -> bool {

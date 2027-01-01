@@ -13,6 +13,7 @@ mod view_town;
 
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use ears::Place;
 use sim::{
     Event, Input, Phase, Sim, Slot, Swap, Vec3, io,
     io::Io,
@@ -42,10 +43,8 @@ pub struct Lens {
 #[derive(Clone, Debug)]
 pub struct Heard {
     pub event: Event,
-    /// Where it comes from, as seen by the player's head: right, up and ahead. At most 1 long, and zero if
-    /// it has no place.
-    pub at: Vec3,
-    /// The same as an angle on a map, clockwise from ahead.
+    pub place: Place,
+    /// Where it comes from as an angle on a map, clockwise from ahead.
     pub bearing: f32,
     /// Metres away.
     pub dist: f32,
@@ -230,7 +229,7 @@ pub fn tags() -> Vec<Tag> {
 }
 
 impl Lens {
-    /// Where a sound from `p` comes from, as the fields of [`Heard`].
+    /// Where a sound from `p` comes from: the direction as in [`Place`], the angle on a map and the distance.
     fn place(&self, p: Vec3) -> (Vec3, f32, f32) {
         let d = p - self.pos;
         let (flat, ahead) = (sim::dir(self.yaw, 0.0), sim::dir(self.yaw, self.pitch));
@@ -334,8 +333,19 @@ impl Shared {
             Event::Step { who, at, .. } if *who != self.watched() => *at,
             _ => self.lens.pos,
         };
-        let (at, bearing, dist) = self.lens.place(at);
-        self.heard.push(Heard { event: e.clone(), at, bearing, dist });
+        // A shotgun sends one event per pellet, but makes one sound.
+        let again = |h: &Heard| matches!((&h.event, e), (Event::Shot { from: a, .. }, Event::Shot { from: b, .. }) if a == b);
+        if self.heard.iter().any(again) {
+            return;
+        }
+        let (toward, bearing, dist) = self.lens.place(at);
+        let solids = match self.mode {
+            Mode::Loop => &self.sim.solids,
+            Mode::Arena => &self.io.solids,
+            Mode::Raid => &self.raid.solids,
+        };
+        let wall = if toward == Vec3::ZERO { 0.0 } else { sim::muffled(solids, self.lens.pos, at) };
+        self.heard.push(Heard { event: e.clone(), place: Place { toward, wall }, bearing, dist });
     }
 }
 
