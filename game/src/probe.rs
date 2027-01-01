@@ -38,6 +38,12 @@ pub fn arena_state() -> Vec<f32> {
     })
 }
 
+/// The player's spread and upward recoil in the arena.
+#[wasm_bindgen]
+pub fn arena_aim() -> Vec<f32> {
+    with(|g| vec![g.io.who[0].spread(), g.io.who[0].recoil.y])
+}
+
 /// The time loop.
 #[wasm_bindgen]
 pub fn state() -> Vec<f32> {

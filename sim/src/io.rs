@@ -243,6 +243,8 @@ pub struct Fighter {
     pub safe: u32,
     pub hit_at: u32,
     pub shot_at: u32,
+    /// How far recoil has pushed the aim: right-to-left and up, in radians.
+    pub recoil: Vec2,
     grounded: bool,
     cool: u32,
     last_hurt: u32,
@@ -270,6 +272,7 @@ impl Fighter {
             safe: SAFE,
             hit_at: 0,
             shot_at: 0,
+            recoil: Vec2::ZERO,
             grounded: true,
             cool: 0,
             last_hurt: 0,
@@ -288,6 +291,24 @@ impl Fighter {
 
     pub fn alive(&self) -> bool {
         self.dead == 0
+    }
+
+    /// Where a shot goes now, recoil included, as yaw and pitch.
+    pub fn aim(&self) -> (f32, f32) {
+        (self.yaw + self.recoil.x, (self.pitch + self.recoil.y).min(1.5))
+    }
+
+    /// 0 standing still, 1 at a full run, more in the air.
+    fn unsteady(&self) -> f32 {
+        if self.grounded { (self.vel.with_y(0.0).length() / SPEED).min(1.0) } else { 2.5 }
+    }
+
+    /// Largest angle by which a shot can miss the aim now. Standing still is the most accurate.
+    pub fn spread(&self) -> f32 {
+        let gun = self.gun();
+        // Pellets keep most of their pattern whatever the shooter does.
+        let (still, run) = if gun.pellets > 1 { (0.8, 0.008) } else { (0.45, 0.026) };
+        gun.spread * still + run * self.unsteady()
     }
 
     /// Order on the leaderboard.
@@ -445,6 +466,8 @@ impl Io {
 
         let gun = f.gun();
         f.cool = f.cool.saturating_sub(1);
+        // The aim creeps back once the trigger is let go.
+        f.recoil *= if f.cool == 0 { 0.88 } else { 0.985 };
         let mut fire = false;
         let mut reloading = false;
         if f.reload > 0 {
@@ -471,12 +494,18 @@ impl Io {
             }
         }
         if fire {
-            let (o, yaw, pitch) = (self.who[i].eye(), self.who[i].yaw, self.who[i].pitch);
+            let f = &self.who[i];
+            let (o, (yaw, pitch), spread) = (f.eye(), f.aim(), f.spread());
             for _ in 0..gun.pellets {
-                let (a, r) = (self.rng.unit() * std::f32::consts::TAU, self.rng.unit() * gun.spread);
+                let (a, r) = (self.rng.unit() * std::f32::consts::TAU, self.rng.unit() * spread);
                 let d = dir(yaw + a.cos() * r / pitch.cos().max(0.3), pitch + a.sin() * r);
                 self.shoot(i, o, d, gun);
             }
+            // Guns only kick while running or in the air; slow ones kick harder.
+            let side = self.rng.unit() - 0.5;
+            let f = &mut self.who[i];
+            let kick = (gun.gap as f32 * 0.0022).min(0.035) * f.unsteady().min(1.6);
+            f.recoil = (f.recoil + Vec2::new(side, 1.0) * kick).clamp(Vec2::splat(-0.12), Vec2::splat(0.12));
         }
     }
 
@@ -501,7 +530,7 @@ impl Io {
     /// Would a shot from `i` land on somebody right now?
     pub fn aimed(&self, i: usize) -> bool {
         let f = &self.who[i];
-        let (t, hit) = self.trace(i, f.eye(), dir(f.yaw, f.pitch));
+        let (t, hit) = self.trace(i, f.eye(), dir(f.aim().0, f.aim().1));
         f.alive() && t < f.gun().range && hit.is_some_and(|(j, _)| self.who[j].safe == 0)
     }
 
@@ -672,7 +701,7 @@ impl Io {
             }
             f.mind.path.pop();
         }
-        let look;
+        let mut look;
         if let Some((at, _)) = foe_eye {
             f.mind.seen += 1;
             let d = at - f.eye();
@@ -682,6 +711,8 @@ impl Io {
             let miss = 0.035 + 0.03 * (1.0 - f.mind.skill) + 0.11 * settle;
             let wave = Vec2::new((t * 2.7).sin() + (t * 6.1).sin() * 0.5, (t * 3.3).cos());
             look = Vec2::new(yaw_of(d) + wave.x * miss, (d.y / dist).asin() + wave.y * miss * 0.5);
+            // Hold the recoil down, more or less.
+            look -= f.recoil * (0.5 + 0.4 * f.mind.skill);
             let off = wrap(look.x - f.yaw).abs();
             let burst = (t * 1.3).sin() > -0.55;
             out.fire = f.mind.seen > 24 && off < 0.12 && dist < f.gun().range && burst;
@@ -768,6 +799,33 @@ mod tests {
         g.gain(0, 1_000_000);
         assert_eq!((g.who[0].level, g.who[0].xp), (MAX_LEVEL, 0));
         assert_eq!(g.who[0].gun().name, "M134 Minigun");
+    }
+
+    /// Fires for two seconds and returns the spread and the highest recoil on the way.
+    fn burst(input: Input) -> (f32, f32) {
+        let mut g = Io::new(11, 0, 5);
+        for f in &mut g.who[1..] {
+            f.dead = u32::MAX;
+        }
+        g.solids.clear();
+        g.who[0].pos = Vec3::new(0.0, 0.0, 30.0);
+        let (mut spread, mut up) = (0.0f32, 0.0f32);
+        for k in 0..HZ * 2 {
+            g.step(&Input { fire: k > 20, ..input });
+            spread = spread.max(g.who[0].spread());
+            up = up.max(g.who[0].recoil.y);
+        }
+        (spread, up)
+    }
+
+    #[test]
+    fn standing_still_shoots_straightest() {
+        let still = burst(Input::default());
+        let run = burst(Input { mv: Vec2::Y, ..Input::default() });
+        let hop = burst(Input { jump: true, ..Input::default() });
+        assert!(still.0 < GUNS[gun_at(11)].spread && still.1 < 0.001, "{still:?}");
+        assert!(run.0 > still.0 * 2.0 && hop.0 > run.0, "{run:?} {hop:?}");
+        assert!(run.1 > 0.03 && hop.1 > run.1, "{run:?} {hop:?}");
     }
 
     #[test]

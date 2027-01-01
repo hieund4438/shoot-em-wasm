@@ -4,7 +4,7 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 
 ## Game modes
 
-- **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser.
+- **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Standing still makes shots more accurate, while running or jumping spreads them and makes the gun kick. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser.
 - **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Sides swap after five rounds, and the first team to six wins.
 - **20-second time loop**: clear each wave within 20 seconds. When time runs out it rewinds, and recordings of your earlier runs fight alongside you. Six waves, up to six loops each.
 

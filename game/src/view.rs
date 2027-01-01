@@ -536,7 +536,7 @@ fn camera(
             }
             let live = !g.paused;
             let (yaw, pitch) = if live { (g.input.yaw, g.input.pitch) } else { (me.yaw, me.pitch) };
-            return (at, yaw, pitch);
+            return (at, yaw + me.recoil.x, pitch + me.recoil.y);
         }
         if g.mode == Mode::Raid {
             let who = g.raid.watched();

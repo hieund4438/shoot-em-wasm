@@ -139,7 +139,7 @@ fn frame(app: App) {
 
 fn show_arena(app: App) {
     let (dead, killer, gun) = game::with(|g| {
-        app.hud.show_arena(&g.io);
+        app.hud.show_arena(&g.io, g.lens.tan_y);
         let killer = g.io.killer;
         (g.io.who[0].dead, killer, g.io.who[killer].gun().name)
     });
@@ -155,7 +155,7 @@ fn show_arena(app: App) {
 fn show_raid(app: App) {
     let (stage, down, killer, gun, watched) = game::with(|g| {
         let r = &g.raid;
-        app.hud.show_raid(r);
+        app.hud.show_raid(r, g.lens.tan_y);
         (r.stage, !r.units[0].alive(), r.killer, r.units[r.killer].arm().gun.name, r.watched())
     });
     app.hud.tags.set(game::tags());

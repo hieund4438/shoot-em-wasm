@@ -264,6 +264,13 @@ impl Unit {
         (self.yaw + self.recoil.x, (self.pitch + self.recoil.y).min(1.5))
     }
 
+    /// Largest angle by which a shot can miss the aim now. Running and jumping spoil it.
+    pub fn spread(&self) -> f32 {
+        let unsteady = if self.grounded { self.vel.with_y(0.0).length() / SPEED * 0.028 } else { 0.09 };
+        let gun = &self.arm().gun;
+        gun.spread + unsteady * if gun.pellets > 1 { 0.3 } else { 1.0 }
+    }
+
     fn take(&mut self, arm: usize) {
         self.arm = arm;
         (self.ammo, self.reload) = (ARMS[arm].gun.mag, 0);
@@ -619,9 +626,7 @@ impl Raid {
         }
         if fire {
             let (yaw, pitch) = u.aim();
-            // Running and jumping spoil the aim, and so does holding the trigger.
-            let unsteady = if u.grounded { u.vel.with_y(0.0).length() / SPEED * 0.028 } else { 0.09 };
-            let spread = arm.gun.spread + unsteady * if arm.gun.pellets > 1 { 0.3 } else { 1.0 };
+            let spread = u.spread();
             let o = u.eye();
             // First straight up, then swinging from side to side.
             u.spray += 1.0;

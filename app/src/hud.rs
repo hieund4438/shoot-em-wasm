@@ -25,6 +25,8 @@ pub struct Me {
     /// `None` while reloading.
     pub ammo: Option<u32>,
     pub aimed: bool,
+    /// How far shots can stray, in tenths of a percent of the screen height.
+    pub spread: u32,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -93,6 +95,11 @@ fn put<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T) {
     }
 }
 
+/// An angle around the crosshair in the unit of [`Me::spread`].
+fn on_screen(angle: f32, tan_y: f32) -> u32 {
+    if tan_y > 0.0 { (angle / tan_y * 500.0) as u32 } else { 0 }
+}
+
 impl Hud {
     pub fn new() -> Self {
         Self {
@@ -110,7 +117,7 @@ impl Hud {
         put(self.say, (big.into(), small.into()));
     }
 
-    pub fn show_arena(&self, io: &io::Io) {
+    pub fn show_arena(&self, io: &io::Io, tan_y: f32) {
         let me = &io.who[0];
         let max = io::max_hp(me.level);
         put(self.me, Me {
@@ -120,6 +127,7 @@ impl Hud {
             armor: 0,
             ammo: (me.reload == 0).then_some(me.ammo),
             aimed: io.aimed(0),
+            spread: on_screen(me.spread(), tan_y),
         });
         let mut board: Vec<_> = (0..io.who.len()).collect();
         board.sort_by(|&a, &b| io.who[b].score().total_cmp(&io.who[a].score()));
@@ -147,6 +155,7 @@ impl Hud {
             armor: 0,
             ammo: (s.player.reload == 0).then_some(s.player.ammo),
             aimed,
+            spread: 0,
         });
         let left = s.limit.saturating_sub(s.view_tick()) as f32 * sim::DT;
         put(self.looped, LoopView {
@@ -158,7 +167,7 @@ impl Hud {
         });
     }
 
-    pub fn show_raid(&self, r: &Raid) {
+    pub fn show_raid(&self, r: &Raid, tan_y: f32) {
         let u = &r.units[r.watched()];
         put(self.me, Me {
             hp: u.hp.ceil() as u32,
@@ -167,6 +176,7 @@ impl Hud {
             armor: u.armor.ceil() as u32,
             ammo: (u.reload == 0).then_some(u.ammo),
             aimed: r.stage != Stage::Buy && r.aimed(r.watched()),
+            spread: on_screen(u.spread(), tan_y),
         });
         let fuse = match r.bomb {
             Bomb::Planted { left, .. } => Some(left),
@@ -255,7 +265,11 @@ pub fn HudView() -> impl IntoView {
                 </div>
             </div>
             <RaidPanel/>
-            <svg id="cross" viewBox="0 0 26 26" class:aim=move || me.with(|m| m.aimed)><path d="M13 1v7M13 18v7M1 13h7M18 13h7"/></svg>
+            <svg id="cross" viewBox="0 0 26 26" class:aim=move || me.with(|m| m.aimed)
+                style=move || format!("--spread:{:.1}vh", me.with(|m| m.spread) as f32 / 10.0)>
+                // Opens as far as shots can stray.
+                <path class="up" d="M13 1v7"/><path class="right" d="M18 13h7"/><path class="down" d="M13 18v7"/><path class="left" d="M1 13h7"/>
+            </svg>
             <svg id="mark" viewBox="0 0 40 40"><path d="M5 5l9 9M35 5l-9 9M5 35l9-9M35 35l-9-9"/></svg>
             <div id="hurtdir"></div>
             <div id="say" aria-live="polite"><b>{move || say.with(|s| s.0.clone())}</b><span>{move || say.with(|s| s.1.clone())}</span></div>
