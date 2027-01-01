@@ -159,7 +159,7 @@ impl Room {
         for i in self.people.iter().filter_map(|p| p.place) {
             humans[i] = true;
         }
-        let mut raid = Raid::with_humans(random.hash_one(0) as u32, humans);
+        let mut raid = Raid::with_humans(0, random.hash_one(0) as u32, humans);
         raid.events.clear();
         for p in &mut self.people {
             p.ready = false;
@@ -255,7 +255,7 @@ mod tests {
         fn open(room: &mut Room, id: Id) -> Self {
             let (out, net) = channel(64);
             room.connect(id, out);
-            let mut raid = Raid::new(1);
+            let mut raid = Raid::new(0, 1);
             raid.events.clear();
             Page { id, net, lobby: Lobby::default(), raid, mirror: Mirror::default(), faced: 0, heard: vec![] }
         }

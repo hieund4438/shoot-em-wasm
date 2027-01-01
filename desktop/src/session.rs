@@ -200,7 +200,7 @@ impl Session {
 /// A match against bots, which also is the background of the menu.
 fn new_match() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    game::start_raid(now.subsec_nanos() ^ now.as_secs() as u32);
+    game::start_raid(0, now.subsec_nanos() ^ now.as_secs() as u32);
 }
 
 /// The bot at a place in the server's numbering, which has the same name for everybody.

@@ -1,11 +1,9 @@
 //! Arena mode: everyone against everyone, .io style. Kills and orbs give EXP; levels raise health
 //! and hand out better guns, from a pistol at level 1 to a minigun at level 25.
 
-use std::{cmp::Reverse, collections::BinaryHeap};
-
 use crate::{
     Body, DT, EYE, Event, HZ, Input, Kind, Solid, Vec2, Vec3, dir, ray_sphere, wall_dist,
-    wrap, yaw_of,
+    nav::{Grid, N}, wrap, yaw_of,
 };
 
 pub const HALF: f32 = 36.0;
@@ -18,7 +16,6 @@ const RESPAWN: u32 = HZ * 5 / 2;
 const SAFE: u32 = HZ * 2;
 /// Bots hurt the player less than each other: this is meant to be a relaxed game.
 const MERCY: f32 = 0.5;
-pub(crate) const N: usize = (HALF * 2.0) as usize;
 
 pub struct Gun {
     pub name: &'static str,
@@ -128,84 +125,6 @@ impl Rng {
     }
     pub fn below(&mut self, n: usize) -> usize {
         self.next() as usize % n
-    }
-}
-
-/// Walkable squares of one metre, for the bots.
-pub(crate) struct Grid(pub Vec<bool>);
-
-impl Grid {
-    pub fn new(solids: &[Solid]) -> Self {
-        let free = |i: usize| {
-            let p = Self::centre(i);
-            let edge = p.x.abs().max(p.z.abs()) < HALF - 0.6;
-            edge && !solids.iter().any(|s| {
-                let q = p.clamp(s.min, s.max) - p;
-                Vec2::new(q.x, q.z).length() < 0.55
-            })
-        };
-        Grid((0..N * N).map(free).collect())
-    }
-
-    pub fn centre(i: usize) -> Vec3 {
-        Vec3::new((i % N) as f32 + 0.5 - HALF, 0.0, (i / N) as f32 + 0.5 - HALF)
-    }
-
-    pub fn at(p: Vec3) -> usize {
-        let k = |v: f32| ((v + HALF) as usize).min(N - 1);
-        k(p.z) * N + k(p.x)
-    }
-
-    /// The free square closest to `p`; bots can be pushed onto a blocked one.
-    pub fn near(&self, p: Vec3) -> usize {
-        let i = Self::at(p);
-        if self.0[i] {
-            return i;
-        }
-        let d = |j: &usize| (Self::centre(*j).distance_squared(p) * 100.0) as u32;
-        (0..N * N).filter(|j| self.0[*j]).min_by_key(d).unwrap_or(i)
-    }
-
-    /// A* with diagonal steps. The result runs backwards, so the next square is popped off its end.
-    pub fn path(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
-        let (start, goal) = (self.near(from), self.near(to));
-        let guess = |i: usize| {
-            let (dx, dz) = ((i % N).abs_diff(goal % N), (i / N).abs_diff(goal / N));
-            (10 * dx.max(dz) + 4 * dx.min(dz)) as u32
-        };
-        let mut cost = vec![u32::MAX; N * N];
-        let mut prev = vec![usize::MAX; N * N];
-        let mut open = BinaryHeap::from([Reverse((guess(start), start))]);
-        cost[start] = 0;
-        while let Some(Reverse((_, i))) = open.pop() {
-            if i == goal {
-                let mut out = vec![Self::centre(goal)];
-                let mut j = i;
-                while prev[j] != usize::MAX {
-                    j = prev[j];
-                    out.push(Self::centre(j));
-                }
-                out.pop();
-                return out;
-            }
-            let (x, z) = ((i % N) as i32, (i / N) as i32);
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-                let open_at = |x: i32, z: i32| {
-                    x >= 0 && z >= 0 && x < N as i32 && z < N as i32 && self.0[z as usize * N + x as usize]
-                };
-                if !(open_at(x + dx, z + dz) && open_at(x + dx, z) && open_at(x, z + dz)) {
-                    continue;
-                }
-                let j = (z + dz) as usize * N + (x + dx) as usize;
-                let c = cost[i] + if dx != 0 && dz != 0 { 14 } else { 10 };
-                if c < cost[j] {
-                    cost[j] = c;
-                    prev[j] = i;
-                    open.push(Reverse((c + guess(j), j)));
-                }
-            }
-        }
-        vec![]
     }
 }
 
@@ -345,7 +264,7 @@ impl Io {
             tick: 0,
             who: vec![],
             orbs: vec![],
-            grid: Grid::new(&solids),
+            grid: Grid::new(&solids, false),
             solids,
             events: vec![],
             killer: 0,
@@ -374,9 +293,8 @@ impl Io {
 
     fn free_spot(&mut self) -> Vec3 {
         loop {
-            let i = self.rng.below(N * N);
-            if self.grid.0[i] {
-                return Grid::centre(i);
+            if let Some(p) = self.grid.ground(self.rng.below(N * N)) {
+                return p;
             }
         }
     }
@@ -574,7 +492,7 @@ impl Io {
         // Part of the loot lies around for whoever is quick.
         for k in 0..4 {
             let a = k as f32 * 1.6 + self.rng.unit();
-            let pos = Grid::centre(self.grid.near(at + Vec3::new(a.cos(), 0.0, a.sin()) * 1.6));
+            let pos = self.grid.spots[self.grid.near(at + Vec3::new(a.cos(), 0.0, a.sin()) * 1.6)];
             if self.orbs.len() < MAX_ORBS {
                 self.orbs.push(Orb { pos, xp: 5 + xp / 12 });
             }
@@ -764,24 +682,6 @@ impl Io {
 mod tests {
     use super::*;
     use crate::overlaps;
-
-    #[test]
-    fn every_free_square_can_be_reached() {
-        let g = Grid::new(&solids());
-        let start = g.near(Vec3::new(20.0, 0.0, 20.0));
-        let mut seen = vec![false; N * N];
-        let mut todo = vec![start];
-        seen[start] = true;
-        while let Some(i) = todo.pop() {
-            for j in [i + 1, i - 1, i + N, i - N] {
-                if g.0[j] && !seen[j] {
-                    seen[j] = true;
-                    todo.push(j);
-                }
-            }
-        }
-        assert!((0..N * N).all(|i| g.0[i] == seen[i]));
-    }
 
     #[test]
     fn levels_guns_and_health_only_go_up() {

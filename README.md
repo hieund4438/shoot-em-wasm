@@ -5,7 +5,7 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 ## Game modes
 
 - **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Standing still makes shots more accurate, while running or jumping spreads them and makes the gun kick. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser.
-- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Sides swap after five rounds, and the first team to six wins.
+- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Matches over a local network and the desktop app use Depot for now. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Sides swap after five rounds, and the first team to six wins.
 - **20-second time loop**: clear each wave within 20 seconds. When time runs out it rewinds, and recordings of your earlier runs fight alongside you. Six waves, up to six loops each.
 
 ## Controls
@@ -80,7 +80,9 @@ Then open the address that `http-server` prints.
 | --- | --- |
 | `sim/` | All game rules, with no engine code. Fixed 60 ticks per second. |
 | `sim/src/io.rs` | Arena mode: map, bots, guns, EXP and levels |
-| `sim/src/raid.rs` | Bomb mode: map, rounds, money, guns with recoil, and bots |
+| `sim/src/raid.rs` | Bomb mode: maps, rounds, money, guns with recoil, and bots |
+| `sim/src/town.rs` | The Borgo map: walls, stairs, props and where bots go |
+| `sim/src/nav.rs` | How bots find their way, over stairs and bridges too |
 | `sim/src/lib.rs`, `sim/src/level.rs` | Time-loop mode, plus the movement shared by all modes |
 | `sim/src/lan.rs` | What the LAN server and the players' pages or desktop apps send each other |
 | `server/` | The LAN server: offers the page, and runs the match at 60 ticks per second |

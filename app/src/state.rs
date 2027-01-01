@@ -155,7 +155,7 @@ impl App {
             Menu::Start => lan::leave(*self),
             Menu::OutOfLoops => game::retry_wave(),
             Menu::Won(_) => self.begin_loop(0),
-            Menu::MatchOver(_) => self.begin_raid(),
+            Menu::MatchOver(_) => self.begin_raid(game::with(|g| g.raid.map)),
             Menu::Paused => {}
         }
         self.resume();
@@ -181,9 +181,9 @@ impl App {
         self.face_forward();
     }
 
-    pub fn begin_raid(&self) {
+    pub fn begin_raid(&self, map: usize) {
         lan::leave(*self);
-        game::start_raid((js_sys::Math::random() * 1e9) as u32);
+        game::start_raid(map, (js_sys::Math::random() * 1e9) as u32);
         self.enter_mode(Mode::Raid);
         self.face_forward();
     }

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 pub mod io;
 pub mod lan;
 pub mod level;
+mod nav;
 pub mod raid;
+pub mod town;
 pub use level::{Kind, Spec, solids, waves};
 
 pub const HZ: u32 = 60;

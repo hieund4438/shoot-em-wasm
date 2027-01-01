@@ -8,6 +8,7 @@ pub mod status;
 mod view;
 mod view_io;
 pub mod view_raid;
+mod view_town;
 
 use std::sync::{LazyLock, Mutex, PoisonError};
 
@@ -90,7 +91,7 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
         mode: Mode::Arena,
         sim: Sim::new(0),
         io: Io::new(1, 0, 1),
-        raid: Raid::new(1),
+        raid: Raid::new(0, 1),
         lens: Lens::default(),
         input: Input::default(),
         paused: true,
@@ -142,11 +143,12 @@ pub fn start_arena(level: u32, xp: u32, seed: u32) {
     });
 }
 
-pub fn start_raid(seed: u32) {
+/// Start a match on one of [`raid::MAPS`].
+pub fn start_raid(map: usize, seed: u32) {
     with(|g| {
         g.mode = Mode::Raid;
         g.lan = None;
-        g.raid = Raid::new(seed);
+        g.raid = Raid::new(map, seed);
         g.face_forward();
     });
 }
@@ -157,7 +159,7 @@ pub fn show_lan(s: Snapshot) -> bool {
         let new = g.lan.is_none();
         if new {
             g.mode = Mode::Raid;
-            g.raid = Raid::new(0);
+            g.raid = Raid::new(0, 0);
             g.raid.events.clear();
         }
         g.lan.get_or_insert_default().mirror.push(s);

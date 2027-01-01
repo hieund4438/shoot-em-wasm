@@ -197,9 +197,9 @@ mod tests {
     /// Plays a bot match and compares what the page of one place on each team shows with the truth.
     #[test]
     fn pages_show_the_match() {
-        let mut g = Raid::with_humans(5, [false; UNITS]);
+        let mut g = Raid::with_humans(0, 5, [false; UNITS]);
         let places = [3, TEAM + 2];
-        let mut pages = places.map(|_| (Raid::new(1), Mirror::default()));
+        let mut pages = places.map(|_| (Raid::new(0, 1), Mirror::default()));
         let mut largest = 0;
         for _ in 0..crate::HZ * 120 {
             g.step_all(&[Input::default(); UNITS]);
@@ -231,8 +231,8 @@ mod tests {
 
     #[test]
     fn a_page_catches_up_and_still_turns_the_player() {
-        let g = Raid::new(1);
-        let (mut page, mut mirror) = (Raid::new(2), Mirror::default());
+        let g = Raid::new(0, 1);
+        let (mut page, mut mirror) = (Raid::new(0, 2), Mirror::default());
         for tick in 0..500 {
             mirror.push(Snapshot { tick, face: (tick == 3).then_some(1.0), ..g.seen_by(0) });
         }

@@ -7,7 +7,7 @@ use game::{
 use leptos::prelude::*;
 use sim::{
     Kind, MAX_LOOPS, Phase, Sim, io,
-    raid::{self, Bomb, Raid, SHOP, SITE, SITES, TEAM},
+    raid::{self, Bomb, Raid, SHOP, SITE, TEAM},
 };
 use wasm_bindgen::JsCast;
 use web_sys::CanvasRenderingContext2d;
@@ -347,8 +347,16 @@ pub fn draw_map(app: App, mut yaw: f64) {
             let side = io::HALF as f64 * 2.0 * ZOOM;
             c.stroke_rect(px(-io::HALF), px(-io::HALF), side, side);
         }
+        let deck = if g.mode == Mode::Raid { g.raid.map().deck } else { None };
         for s in solids {
-            c.set_fill_style_str(if s.max.y > 2.5 { WALL } else { "#d99a78" });
+            let upstairs = deck == Some(s.max.y);
+            if s.min.y > 1.9 && !upstairs && deck != Some(s.min.y) {
+                // A roof or an arch: show what is below.
+                continue;
+            }
+            // Cover upstairs is as tall as it looks from there.
+            let tall = s.max.y - if deck == Some(s.min.y) { s.min.y } else { 0.0 };
+            c.set_fill_style_str(if upstairs { "#f2cf9f" } else if tall > 2.5 { WALL } else { "#d99a78" });
             c.fill_rect(px(s.min.x), px(s.min.z), (s.max.x - s.min.x) as f64 * ZOOM, (s.max.z - s.min.z) as f64 * ZOOM);
         }
         match g.mode {
@@ -365,7 +373,7 @@ pub fn draw_map(app: App, mut yaw: f64) {
             }
             Mode::Raid => {
                 let r = &g.raid;
-                for (site, name) in SITES.into_iter().zip(["A", "B"]) {
+                for (site, name) in r.map().sites.into_iter().zip(["A", "B"]) {
                     let side = SITE as f64 * ZOOM;
                     c.save();
                     let _ = c.translate(px(site.x), px(site.z));

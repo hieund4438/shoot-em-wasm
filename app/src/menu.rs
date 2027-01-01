@@ -1,7 +1,7 @@
 //! The menu shown before the game, when paused and at the end of a run.
 
 use leptos::prelude::*;
-use sim::{MAX_LOOPS, Sim, raid::GOAL};
+use sim::{MAX_LOOPS, Sim, raid::{GOAL, MAPS}};
 
 use crate::{
     lan::LanPanel,
@@ -70,9 +70,12 @@ pub fn MenuView() -> impl IntoView {
         app.begin_arena();
         app.resume();
     };
-    let raid = move |_| {
-        app.begin_raid();
-        app.resume();
+    let map_button = move |map: usize| {
+        let play = move |_| {
+            app.begin_raid(map);
+            app.resume();
+        };
+        view! { <button id=format!("map{map}") on:click=play>"Play on " {MAPS[map].name}</button> }
     };
     let wave_button = move |i: usize| {
         let locked = move || app.unlocked.get() < i;
@@ -152,7 +155,8 @@ pub fn MenuView() -> impl IntoView {
                 <div id="modes">
                     <h2>"5v5 bomb mode"</h2>
                     <p>"You and four bots against five others. Buy guns before each round, then plant the bomb or stop it. First to " {GOAL} " rounds wins."</p>
-                    <div class="row"><button id="raid" on:click=raid>"Play 5v5"</button></div>
+                    <ul>{MAPS.map(|m| view! { <li><b>{m.name}</b> ": " {m.about}</li> }).collect_view()}</ul>
+                    <div class="row">{(0..MAPS.len()).map(map_button).collect_view()}</div>
                     <h2>"20-second time loop"</h2>
                     <p>"When the 20 seconds run out, time rewinds and recordings of your own runs fight alongside you."</p>
                     <div class="row" id="waves">{(0..Sim::wave_count()).map(wave_button).collect_view()}</div>

@@ -4,7 +4,7 @@ use game::view_raid::LETTERS;
 use sim::{
     Solid, Vec3,
     io::HALF,
-    raid::{self, Bomb, Raid, SITE, SITES},
+    raid::{self, Bomb, Raid, SITE},
 };
 
 /// Pixels along each side.
@@ -39,7 +39,7 @@ pub struct Map {
 }
 
 impl Map {
-    fn draw_plan(&mut self, solids: &[Solid]) {
+    fn draw_plan(&mut self, solids: &[Solid], sites: &[Vec3; 2]) {
         let now = || solids.iter().map(|s| [s.min, s.max]);
         if !self.plan.is_empty() && now().eq(self.solids.iter().copied()) {
             return;
@@ -53,7 +53,7 @@ impl Map {
                 self.plan[z * PLAN + px(s.min.x)..z * PLAN + px(s.max.x)].fill(colour);
             }
         }
-        for site in SITES {
+        for site in sites {
             for z in px(site.z - SITE)..px(site.z + SITE) {
                 for p in &mut self.plan[z * PLAN + px(site.x - SITE)..z * PLAN + px(site.x + SITE)] {
                     *p = std::array::from_fn(|k| ((p[k] as u32 * 3 + RED[k] as u32) / 4) as u8);
@@ -64,7 +64,7 @@ impl Map {
 
     /// Paint what the player may know into an RGBA picture, looking along `yaw`.
     pub fn paint(&mut self, r: &Raid, yaw: f32, out: &mut [u8]) {
-        self.draw_plan(&r.solids);
+        self.draw_plan(&r.solids, &r.map().sites);
         let me = r.watched();
         let centre = r.units[me].pos;
         let (sin, cos) = yaw.sin_cos();
@@ -101,7 +101,7 @@ impl Map {
                 }
             }
         };
-        for (k, site) in SITES.into_iter().enumerate() {
+        for (k, site) in r.map().sites.into_iter().enumerate() {
             // Letters stay upright.
             mark(site, yaw, Shape::Letter(k), RED, 2.6);
         }
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn up_is_ahead() {
-        let mut r = Raid::new(1);
+        let mut r = Raid::new(0, 1);
         let units = r.units.len();
         // Everybody else far out of the picture.
         for i in 1..units {
