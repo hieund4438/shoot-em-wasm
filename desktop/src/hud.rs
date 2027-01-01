@@ -81,7 +81,10 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
     let picture = images.add(Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, usage));
     cmd.insert_resource(MapImage(picture.clone(), Map::default()));
 
-    let text = |part: Part, font: TextFont, colour: Color| (part, Text::default(), font, TextColor(colour));
+    // Every text here is one line. If it may wrap, rounding at some window sizes breaks it in two.
+    let text = |part: Part, font: TextFont, colour: Color| {
+        (part, Text::default(), TextLayout::no_wrap(), font, TextColor(colour))
+    };
     let (body, head) = (|size| fonts.body(size), |size| fonts.head(size));
     let whole = || Node { width: percent(100), height: percent(100), ..absolute() };
     cmd.spawn((Part::Hud, Node { display: Display::None, ..whole() }, Pickable::IGNORE)).with_children(|hud| {
@@ -210,11 +213,16 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
             let node = Node { width: px(606), padding: px(12).all(), row_gap: px(8), flex_direction: FlexDirection::Column, ..default() };
             c.spawn((Part::Shop, node, BackgroundColor(SAND.with_alpha(0.95)))).with_children(|shop| {
                 shop.spawn(text(Part::Task, body(15.0), INK));
-                let grid = Node { flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(6), ..default() };
+                let grid = Node {
+                    display: Display::Grid,
+                    grid_template_columns: RepeatedGridTrack::flex(3, 1.0),
+                    column_gap: px(6),
+                    row_gap: px(6),
+                    ..default()
+                };
                 shop.spawn(grid).with_children(|grid| {
                     for (i, item) in SHOP.iter().enumerate() {
                         let node = Node {
-                            width: px(190),
                             height: px(40),
                             padding: UiRect::axes(px(8), px(0)),
                             border: px(2).all(),
@@ -225,7 +233,7 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
                         grid.spawn((node, BorderColor::all(INK))).with_children(|b| {
                             let label = format!("{}  {}", i + 1, item.name());
                             for label in [label, format!("${}", item.price())] {
-                                b.spawn((Part::ItemText(i), Text::new(label), body(14.0), TextColor(INK)));
+                                b.spawn((Part::ItemText(i), Text::new(label), TextLayout::no_wrap(), body(14.0), TextColor(INK)));
                             }
                         });
                     }
