@@ -1,25 +1,59 @@
 # Shoot 'em WASM
 
-FPS chạy trên trình duyệt, viết bằng Rust + Bevy 0.20, build ra WebAssembly (WebGL2).
+A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). No server needed. The in-game text is in Vietnamese.
 
-- `sim/`: toàn bộ luật chơi, không phụ thuộc engine, chạy 60 tick/giây và tất định. Đấu trường 25 cấp (bot, EXP, súng, bản đồ) ở `sim/src/io.rs`; chế độ vòng lặp 20 giây ở `sim/src/lib.rs` và `sim/src/level.rs`.
-- `game/`: phần vẽ bằng Bevy (`view.rs`, `view_io.rs`, mẫu súng ở `guns.rs`) và các hàm nối với trang web (`lib.rs`).
-- `web/index.html`: điều khiển, HUD, âm thanh, menu.
+## Game modes
 
-## Build
+- **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser.
+- **20-second time loop**: clear each wave within 20 seconds. When time runs out it rewinds, and recordings of your earlier runs fight alongside you. Six waves, up to six loops each.
 
-    rustup target add wasm32-unknown-unknown
-    cargo install wasm-bindgen-cli --version 0.2.132 --locked   # phải trùng bản trong Cargo.lock
-    npm i -g binaryen                                            # wasm-opt, để giảm dung lượng
-    ./build.sh          # FAST=1 ./build.sh build nhanh khi đang sửa, file lớn hơn
-    npx http-server dist
+## Controls
 
-## Test
+| Action | Keyboard and mouse | Touch |
+| --- | --- | --- |
+| Move | WASD or arrow keys | Drag on the left side |
+| Aim | Mouse | Drag on the right side, or tilt the phone (turn it on in the menu) |
+| Shoot | Left click | Fire button, or automatic when aimed at a target |
+| Jump | Space | Jump button |
+| Reload | R | Reload button |
+| Rewind early (time loop only) | Q | Rewind button |
+| Pause | Esc or P | Pause button |
 
-    cargo test --release -p sim -- --nocapture
+## Build and run
 
-Hai test cho bot tự chơi và in kết quả, dùng để chỉnh độ khó: số vòng cần cho mỗi đợt, và thời gian lên cấp 5/10/15/20/25.
+You need Rust and Node.js, and Bash to run the build script.
 
-## Giấy phép
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.132 --locked   # must match Cargo.lock
+./build.sh
+npx http-server dist
+```
+
+Then open the address that `http-server` prints.
+
+- The first release build takes several minutes. `FAST=1 ./build.sh` makes later rebuilds quicker, at the cost of a larger file.
+- If `wasm-opt` from [Binaryen](https://github.com/WebAssembly/binaryen) is on your `PATH`, release builds use it to shrink the file. This step is slow.
+- Tilt aiming needs a secure page (HTTPS or localhost).
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `sim/` | All game rules, with no engine code. Fixed 60 ticks per second. |
+| `sim/src/io.rs` | Arena mode: map, bots, guns, EXP and levels |
+| `sim/src/lib.rs`, `sim/src/level.rs` | Time-loop mode, plus the movement shared by both modes |
+| `game/` | Bevy rendering, and the functions exported to the page |
+| `web/index.html` | Input, HUD, menus and sound |
+
+## Tests
+
+```sh
+cargo test --release -p sim -- --nocapture
+```
+
+Two of the tests let bots play the game and print the results, which helps with balancing: how many loops each wave takes, and how long it takes to reach levels 5, 10, 15, 20 and 25.
+
+## License
 
 [MIT](LICENSE)
