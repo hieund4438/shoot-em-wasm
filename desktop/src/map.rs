@@ -4,7 +4,7 @@ use game::view_raid::LETTERS;
 use sim::{
     Solid, Vec3,
     io::HALF,
-    raid::{self, Bomb, Raid, SITE},
+    raid::{self, Bomb, Patch, Raid, SITE},
 };
 
 /// Pixels along each side.
@@ -19,6 +19,7 @@ type Rgb = [u8; 3];
 const FLOOR: Rgb = [255, 233, 207];
 const WALL: Rgb = [153, 69, 61];
 const COVER: Rgb = [217, 154, 120];
+const UPSTAIRS: Rgb = [242, 207, 159];
 const INK: Rgb = [43, 13, 28];
 const TEAL: Rgb = [11, 154, 154];
 const RED: Rgb = [211, 22, 58];
@@ -39,7 +40,7 @@ pub struct Map {
 }
 
 impl Map {
-    fn draw_plan(&mut self, solids: &[Solid], sites: &[Vec3; 2]) {
+    fn draw_plan(&mut self, solids: &[Solid], deck: Option<f32>, sites: &[Vec3; 2]) {
         let now = || solids.iter().map(|s| [s.min, s.max]);
         if !self.plan.is_empty() && now().eq(self.solids.iter().copied()) {
             return;
@@ -48,7 +49,12 @@ impl Map {
         self.plan = vec![FLOOR; PLAN * PLAN];
         let px = |metres: f32| (((metres + HALF) * FINE).round() as usize).min(PLAN);
         for s in solids {
-            let colour = if s.max.y > 2.5 { WALL } else { COVER };
+            let colour = match Patch::of(s, deck) {
+                Some(Patch::Wall) => WALL,
+                Some(Patch::Cover) => COVER,
+                Some(Patch::Upstairs) => UPSTAIRS,
+                None => continue,
+            };
             for z in px(s.min.z)..px(s.max.z) {
                 self.plan[z * PLAN + px(s.min.x)..z * PLAN + px(s.max.x)].fill(colour);
             }
@@ -64,7 +70,7 @@ impl Map {
 
     /// Paint what the player may know into an RGBA picture, looking along `yaw`.
     pub fn paint(&mut self, r: &Raid, yaw: f32, out: &mut [u8]) {
-        self.draw_plan(&r.solids, &r.map().sites);
+        self.draw_plan(&r.solids, r.map().deck, &r.map().sites);
         let me = r.watched();
         let centre = r.units[me].pos;
         let (sin, cos) = yaw.sin_cos();
@@ -171,5 +177,13 @@ mod tests {
         // A teammate to the east is on the right.
         r.units[1].pos = Vec3::new(8.0, 0.0, 0.0);
         assert_eq!(colour(&r, 0.0, 8.0, 0.0), TEAL);
+    }
+
+    #[test]
+    fn the_upper_floor_is_not_a_wall() {
+        let r = Raid::new(raid::TOWN, 1);
+        let mut map = Map::default();
+        map.draw_plan(&r.solids, r.map().deck, &r.map().sites);
+        assert!(map.plan.contains(&UPSTAIRS) && map.plan.contains(&WALL));
     }
 }

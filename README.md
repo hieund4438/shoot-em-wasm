@@ -5,7 +5,7 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 ## Game modes
 
 - **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Standing still makes shots more accurate, while running or jumping spreads them and makes the gun kick. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser.
-- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Matches over a local network and the desktop app use Depot for now. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Sides swap after five rounds, and the first team to six wins.
+- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Sides swap after five rounds, and the first team to six wins.
 - **20-second time loop**: clear each wave within 20 seconds. When time runs out it rewinds, and recordings of your earlier runs fight alongside you. Six waves, up to six loops each.
 
 ## Controls
@@ -28,7 +28,7 @@ Get `shoot-em-wasm.html` from the [latest release](https://github.com/hieund4438
 
 ## Desktop app
 
-`shoot-em.exe` is a native Windows program that plays the bomb mode, alone with bots or over a local network. The other two modes are only in the browser so far.
+`shoot-em.exe`, in `shoot-em-desktop.zip` of the [latest release](https://github.com/hieund4438/shoot-em-wasm/releases/latest), is a native Windows program that plays the bomb mode, alone with bots or over a local network. The other two modes are only in the browser so far.
 
 - **Host a match on this computer** starts a match and shows its address. Others join from the desktop app or open the address in a browser.
 - To join, type the address that the host sees, such as `192.168.1.5:8080`, and choose **Join**. A server started with `shoot-em-lan` works too.
@@ -44,7 +44,7 @@ One computer runs the server, and everybody plays in a browser or in the desktop
 
 1. Start `shoot-em-lan` (`shoot-em-lan.exe` on Windows). It opens the game on that computer and prints addresses such as `http://192.168.1.5:8080`.
 2. Other players on the same network open one of those addresses. If there are several, the first is the likeliest to work.
-3. Everybody enters a name and joins a team, and anyone who is in can start the match. Bots take the free places.
+3. Everybody enters a name and joins a team, and anyone who is in can choose the map and start the match. Bots take the free places.
 
 People can join during a match, and when somebody leaves, a bot takes over. A round starts once everybody has pressed the ready button, or after 15 seconds. The match does not stop while somebody has the menu open.
 

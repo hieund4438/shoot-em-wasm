@@ -7,7 +7,7 @@ use game::{
 use leptos::prelude::*;
 use sim::{
     Kind, MAX_LOOPS, Phase, Sim, io,
-    raid::{self, Bomb, Raid, SHOP, SITE, TEAM},
+    raid::{self, Bomb, Patch, Raid, SHOP, SITE, TEAM},
 };
 use wasm_bindgen::JsCast;
 use web_sys::CanvasRenderingContext2d;
@@ -349,14 +349,12 @@ pub fn draw_map(app: App, mut yaw: f64) {
         }
         let deck = if g.mode == Mode::Raid { g.raid.map().deck } else { None };
         for s in solids {
-            let upstairs = deck == Some(s.max.y);
-            if s.min.y > 1.9 && !upstairs && deck != Some(s.min.y) {
-                // A roof or an arch: show what is below.
-                continue;
-            }
-            // Cover upstairs is as tall as it looks from there.
-            let tall = s.max.y - if deck == Some(s.min.y) { s.min.y } else { 0.0 };
-            c.set_fill_style_str(if upstairs { "#f2cf9f" } else if tall > 2.5 { WALL } else { "#d99a78" });
+            let Some(patch) = Patch::of(s, deck) else { continue };
+            c.set_fill_style_str(match patch {
+                Patch::Upstairs => "#f2cf9f",
+                Patch::Wall => WALL,
+                Patch::Cover => "#d99a78",
+            });
             c.fill_rect(px(s.min.x), px(s.min.z), (s.max.x - s.min.x) as f64 * ZOOM, (s.max.z - s.min.z) as f64 * ZOOM);
         }
         match g.mode {

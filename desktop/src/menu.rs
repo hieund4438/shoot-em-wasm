@@ -13,7 +13,7 @@ use bevy::{
 };
 use sim::{
     lan::{Lobby, NAME, ToServer},
-    raid::{TEAM, UNITS, team},
+    raid::{MAPS, TEAM, UNITS, team},
 };
 
 use crate::{
@@ -27,10 +27,12 @@ use crate::{
 /// What a button does.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Do {
-    Solo,
+    /// Play alone on this map.
+    Solo(usize),
     Host,
     Join,
     Side(usize),
+    Map(usize),
     Start,
     Again,
     Resume,
@@ -264,7 +266,12 @@ fn home(p: &mut Spawner, m: &Maker, look: &Look, settings: &Settings) {
     m.title(p, "Shoot 'em WASM");
     let lead = "5v5 bomb mode. Buy guns before each round, then plant the bomb or stop it.";
     m.text(p, lead, 16.0, INK);
-    m.button(p, Do::Solo, "Play alone with bots", true, true);
+    m.text(p, "Play alone with bots:", 16.0, INK);
+    m.row(p, |r| {
+        for (k, map) in MAPS.iter().enumerate() {
+            m.button(r, Do::Solo(k), &format!("Play on {}", map.name), true, true);
+        }
+    });
     m.text(p, "Play over your local network, together with browsers:", 16.0, INK);
     m.row(p, |r| {
         m.label(r, "Your name");
@@ -293,7 +300,7 @@ fn lobby(p: &mut Spawner, m: &Maker, look: &Look) {
             m.text(p, format!("If that does not work: {}", rest.join(", ")), 13.0, INK);
         }
     }
-    let Lobby { places, you, playing } = &look.lobby;
+    let Lobby { places, you, playing, map } = &look.lobby;
     p.spawn(Node { column_gap: px(24), ..default() }).with_children(|teams| {
         for side in 0..2 {
             let column = Node { width: px(240), flex_direction: FlexDirection::Column, row_gap: px(3), ..default() };
@@ -312,6 +319,13 @@ fn lobby(p: &mut Spawner, m: &Maker, look: &Look) {
                 c.spawn(Node { margin: UiRect::top(px(5)), ..default() })
                     .with_children(|b| m.button(b, Do::Side(side), label, false, look.online && !mine && !full));
             });
+        }
+    });
+    m.row(p, |r| {
+        m.label(r, format!("Map: {}", MAPS.get(*map).map_or("", |m| m.name)));
+        for (k, other) in MAPS.iter().enumerate().filter(|(k, _)| k != map) {
+            let open = look.online && you.is_some() && !playing;
+            m.button(r, Do::Map(k), &format!("Change to {}", other.name), false, open);
         }
     });
     let people = places.iter().flatten().count();
@@ -337,16 +351,17 @@ pub fn activate(
 ) {
     let Ok(what) = buttons.get(on.entity) else { return };
     match *what {
-        Do::Solo => session.solo(),
+        Do::Solo(map) => session.solo(map),
         Do::Host => session.host(),
         Do::Join => {
             session.join(&settings.address);
         }
         Do::Side(side) => session.take_side(side),
+        Do::Map(map) => session.tell(ToServer::Map(map)),
         Do::Start => session.tell(ToServer::Start),
         // On a server, play goes on when it says so.
         Do::Again if session.lan() => session.tell(ToServer::Start),
-        Do::Again => session.solo(),
+        Do::Again => session.solo(game::with(|g| g.raid.map)),
         Do::Resume => session.resume(),
         Do::Leave => session.leave(),
         Do::Sens(by) => settings.change_sens(by),

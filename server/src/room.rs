@@ -3,7 +3,7 @@
 use sim::{
     Event, HZ, Input, Vec2,
     lan::{Lobby, NAME, Snapshot, ToPage, ToServer, pack},
-    raid::{Raid, SHOP, Stage, TEAM, UNITS, team},
+    raid::{MAPS, Raid, SHOP, Stage, TEAM, UNITS, team},
 };
 use tokio::sync::mpsc::Sender;
 
@@ -65,6 +65,8 @@ impl Person {
 pub struct Room {
     people: Vec<Person>,
     raid: Option<Raid>,
+    /// For the next match.
+    map: usize,
 }
 
 impl Room {
@@ -101,6 +103,12 @@ impl Room {
             }
             ToServer::Join(side) => self.join(k, side),
             ToServer::Leave => self.leave(id),
+            ToServer::Map(map) => {
+                if place.is_some() && !self.playing() && map < MAPS.len() {
+                    self.map = map;
+                    self.tell_lobby();
+                }
+            }
             ToServer::Start => {
                 if place.is_some() && !self.playing() {
                     self.start(std::collections::hash_map::RandomState::new());
@@ -159,7 +167,7 @@ impl Room {
         for i in self.people.iter().filter_map(|p| p.place) {
             humans[i] = true;
         }
-        let mut raid = Raid::with_humans(0, random.hash_one(0) as u32, humans);
+        let mut raid = Raid::with_humans(self.map, random.hash_one(0) as u32, humans);
         raid.events.clear();
         for p in &mut self.people {
             p.ready = false;
@@ -182,7 +190,7 @@ impl Room {
                 places[i] = Some(p.name.clone());
             }
         }
-        Lobby { places, you, playing: self.playing() }
+        Lobby { places, you, playing: self.playing(), map: self.map }
     }
 
     /// Move the match on by a tick and tell everybody what changed.
@@ -339,6 +347,27 @@ mod tests {
         }
         a.read();
         assert!(a.raid.units[0].vel.length() < 0.5);
+    }
+
+    #[test]
+    fn players_choose_the_map_between_matches() {
+        let mut room = Room::default();
+        let (mut a, mut b) = (Page::open(&mut room, 1), Page::open(&mut room, 2));
+        // Only people in a team have a say, and only about maps that exist.
+        room.hear(1, ToServer::Map(1));
+        room.hear(1, ToServer::Join(0));
+        room.hear(1, ToServer::Map(MAPS.len()));
+        room.step();
+        b.read();
+        assert_eq!(b.lobby.map, 0);
+        room.hear(1, ToServer::Map(1));
+        room.hear(1, ToServer::Start);
+        room.hear(1, ToServer::Map(0));
+        room.step();
+        a.read();
+        b.read();
+        assert_eq!((a.lobby.map, b.lobby.map, a.raid.map, a.faced), (1, 1, 1, 1));
+        assert!(a.raid.attacking(0) && a.raid.units[0].pos == room.raid.as_ref().unwrap().units[0].pos);
     }
 
     #[test]

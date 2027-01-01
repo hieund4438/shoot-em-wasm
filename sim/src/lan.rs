@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     Event, Input,
-    raid::{Bomb, Raid, Stage, To, UNITS, Unit, Why, renumber, team},
+    raid::{Bomb, MAPS, Raid, Stage, To, UNITS, Unit, Why, renumber, team},
 };
 
 /// Longest name, in characters.
@@ -29,6 +29,8 @@ pub enum ToServer {
     Join(usize),
     /// Hand the place back to a bot.
     Leave,
+    /// Choose one of [`MAPS`](crate::raid::MAPS) for the next match.
+    Map(usize),
     /// Begin a match.
     Start,
     Act(Input),
@@ -51,10 +53,13 @@ pub struct Lobby {
     pub places: [Option<String>; UNITS],
     pub you: Option<usize>,
     pub playing: bool,
+    /// Index in [`MAPS`](crate::raid::MAPS).
+    pub map: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
+    pub map: usize,
     pub tick: u32,
     pub units: Vec<Unit>,
     pub stage: Stage,
@@ -76,7 +81,8 @@ pub fn pack<T: Serialize>(message: &T) -> Vec<u8> {
 }
 
 pub fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
-    postcard::from_bytes(bytes).ok()
+    // Left-over bytes come from a different version.
+    postcard::take_from_bytes(bytes).ok().filter(|(_, rest)| rest.is_empty()).map(|(message, _)| message)
 }
 
 impl Raid {
@@ -90,6 +96,7 @@ impl Raid {
             seen.killer = u.killer.map(|k| renumber(me, k));
         }
         Snapshot {
+            map: self.map,
             tick: self.tick,
             units,
             stage: self.stage,
@@ -110,6 +117,11 @@ impl Raid {
 
     /// Become what the snapshot shows.
     pub fn show(&mut self, s: Snapshot) {
+        if s.map != self.map && s.map < MAPS.len() {
+            let events = std::mem::take(&mut self.events);
+            *self = Raid::new(s.map, 0);
+            self.events = events;
+        }
         let new_round = s.round != self.round;
         for (old, mut new) in self.units.iter_mut().zip(s.units) {
             // Glide from tick to tick, but not across the map.
@@ -197,7 +209,7 @@ mod tests {
     /// Plays a bot match and compares what the page of one place on each team shows with the truth.
     #[test]
     fn pages_show_the_match() {
-        let mut g = Raid::with_humans(0, 5, [false; UNITS]);
+        let mut g = Raid::with_humans(1, 5, [false; UNITS]);
         let places = [3, TEAM + 2];
         let mut pages = places.map(|_| (Raid::new(0, 1), Mirror::default()));
         let mut largest = 0;
@@ -209,6 +221,7 @@ mod tests {
                 let Some(ToPage::Snapshot(s)) = unpack(&sent) else { panic!("unreadable") };
                 mirror.push(*s);
                 mirror.tick(page);
+                assert_eq!((page.map, page.solids.len()), (g.map, g.solids.len()));
                 assert_eq!(page.units[0].pos, g.units[me].pos);
                 assert_eq!(page.units[0].spread(), g.units[me].spread());
                 assert_eq!(page.attacking(0), g.attacking(me));
