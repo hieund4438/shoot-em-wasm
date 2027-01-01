@@ -1,7 +1,7 @@
 //! Sound effects, all synthesised, like the page's but mixed here.
 
 use std::{
-    f32::consts::{PI, TAU},
+    f32::consts::{FRAC_1_SQRT_2, TAU},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -15,6 +15,14 @@ use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
+use sim::Vec3;
+
+use crate::hrtf::{Ears, RATE};
+
+/// The place of sounds that have none.
+pub const HEAD: Vec3 = Vec3::ZERO;
+/// Seconds per sample. Everything is mixed at the same rate, and fitted to the device at the end.
+const DT: f32 = 1.0 / RATE;
 
 #[derive(Clone, Copy)]
 pub enum Wave {
@@ -41,8 +49,8 @@ struct Voice {
     age: f32,
     len: f32,
     vol: f32,
-    /// Share for the left and the right ear.
-    ears: [f32; 2],
+    /// `None` for sounds without a place.
+    ears: Option<Box<Ears>>,
 }
 
 /// Loudness at which a voice has faded.
@@ -51,9 +59,17 @@ const SILENCE: f32 = 0.0008;
 const MOST: usize = 48;
 
 impl Voice {
-    /// The next sample, `dt` seconds after the last one.
-    fn next(&mut self, dt: f32) -> f32 {
-        self.age += dt;
+    /// The next sample for the left and the right ear.
+    fn next(&mut self) -> [f32; 2] {
+        let x = self.sound();
+        match &mut self.ears {
+            Some(ears) => ears.hear(x),
+            None => [x * FRAC_1_SQRT_2; 2],
+        }
+    }
+
+    fn sound(&mut self) -> f32 {
+        self.age += DT;
         if self.age < 0.0 {
             return 0.0;
         }
@@ -61,7 +77,7 @@ impl Voice {
         let fade = self.vol * (SILENCE / self.vol).powf(part);
         fade * match &mut self.source {
             Source::Tone { from, to, wave, phase } => {
-                *phase = (*phase + *from * (*to / *from).powf(part) * dt).fract();
+                *phase = (*phase + *from * (*to / *from).powf(part) * DT).fract();
                 match wave {
                     Wave::Sine => (*phase * TAU).sin(),
                     Wave::Triangle => 1.0 - 4.0 * (*phase - 0.5).abs(),
@@ -75,7 +91,7 @@ impl Voice {
                 *seed ^= *seed << 5;
                 let x = *seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
                 // A second-order filter with the resonance that browsers use unless told otherwise.
-                let w = TAU * (*freq * dt).min(0.45);
+                let w = TAU * (*freq * DT).min(0.45);
                 let (sin, cos) = w.sin_cos();
                 let alpha = sin / 2.0 / 1.122;
                 let b = match filter {
@@ -124,53 +140,80 @@ impl Synth {
         self.on.store(on, Ordering::Relaxed);
     }
 
-    fn add(&self, source: Source, delay: f32, len: f32, vol: f32, pan: f32) {
+    fn add(&self, source: Source, delay: f32, len: f32, vol: f32, at: Vec3) {
         if !self.on.load(Ordering::Relaxed) {
             return;
         }
         let mut voices = self.voices.lock().unwrap_or_else(PoisonError::into_inner);
         // Without a device nobody takes them away.
         if voices.len() < MOST {
-            let turn = (pan.clamp(-1.0, 1.0) + 1.0) * PI / 4.0;
-            voices.push(Voice { source, age: -delay, len, vol, ears: [turn.cos(), turn.sin()] });
+            let ears = (at != HEAD).then(|| Box::new(Ears::new(at)));
+            voices.push(Voice { source, age: -delay, len, vol, ears });
         }
     }
 
-    fn tone_later(&self, delay: f32, from: f32, to: f32, len: f32, vol: f32, wave: Wave, pan: f32) {
-        self.add(Source::Tone { from, to, wave, phase: 0.0 }, delay, len, vol, pan);
+    fn tone_later(&self, delay: f32, from: f32, to: f32, len: f32, vol: f32, wave: Wave, at: Vec3) {
+        self.add(Source::Tone { from, to, wave, phase: 0.0 }, delay, len, vol, at);
     }
 
     /// A tone sliding between two pitches.
-    pub fn tone(&self, from: f32, to: f32, len: f32, vol: f32, wave: Wave, pan: f32) {
-        self.tone_later(0.0, from, to, len, vol, wave, pan);
+    pub fn tone(&self, from: f32, to: f32, len: f32, vol: f32, wave: Wave, at: Vec3) {
+        self.tone_later(0.0, from, to, len, vol, wave, at);
     }
 
-    pub fn noise_later(&self, delay: f32, freq: f32, len: f32, vol: f32, pan: f32, filter: Filter) {
-        self.add(Source::Noise { freq, filter, seed: 0x9e3779b9, past: [0.0; 4] }, delay, len, vol, pan);
+    pub fn noise_later(&self, delay: f32, freq: f32, len: f32, vol: f32, at: Vec3, filter: Filter) {
+        self.add(Source::Noise { freq, filter, seed: 0x9e3779b9, past: [0.0; 4] }, delay, len, vol, at);
     }
 
-    pub fn noise(&self, freq: f32, len: f32, vol: f32, pan: f32, filter: Filter) {
-        self.noise_later(0.0, freq, len, vol, pan, filter);
+    pub fn noise(&self, freq: f32, len: f32, vol: f32, at: Vec3, filter: Filter) {
+        self.noise_later(0.0, freq, len, vol, at, filter);
     }
 
     /// Notes one after another, `gap` seconds apart.
     pub fn chime(&self, notes: &[f32], gap: f32, len: f32, vol: f32) {
         for (i, &f) in notes.iter().enumerate() {
-            self.tone_later(i as f32 * gap, f, f, len, vol, Wave::Triangle, 0.0);
+            self.tone_later(i as f32 * gap, f, f, len, vol, Wave::Triangle, HEAD);
         }
     }
 }
 
 /// Both ears' next sample. Loud moments are squeezed instead of cut off.
-fn mix(voices: &mut [Voice], dt: f32) -> [f32; 2] {
+fn mix(voices: &mut [Voice]) -> [f32; 2] {
     let mut sum = [0.0; 2];
     for v in voices {
         if v.age < v.len {
-            let x = v.next(dt);
-            sum = [sum[0] + x * v.ears[0], sum[1] + x * v.ears[1]];
+            let [left, right] = v.next();
+            sum = [sum[0] + left, sum[1] + right];
         }
     }
     sum.map(|x| (x * 1.5).tanh() * 0.8)
+}
+
+/// Fits the mix to a device with another sample rate.
+#[derive(Default)]
+struct Fit {
+    /// The last four samples of the mix.
+    past: [[f32; 2]; 4],
+    /// How far the device is between the middle two.
+    between: f32,
+}
+
+impl Fit {
+    /// The next sample for a device that plays one for every `step` of the mix.
+    fn next(&mut self, step: f32, mut mix: impl FnMut() -> [f32; 2]) -> [f32; 2] {
+        self.between += step;
+        while self.between >= 1.0 {
+            self.between -= 1.0;
+            self.past.rotate_left(1);
+            self.past[3] = mix();
+        }
+        let (t, [a, b, c, d]) = (self.between, self.past);
+        // A smooth curve through all four.
+        std::array::from_fn(|e| {
+            let (a, b, c, d) = (a[e], b[e], c[e], d[e]);
+            b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+        })
+    }
 }
 
 fn open(voices: &Voices, broken: impl FnMut() + Send + 'static) -> Option<Stream> {
@@ -195,11 +238,11 @@ fn build<T: SizedSample + FromSample<f32>>(
     mut broken: impl FnMut() + Send + 'static,
 ) -> Option<Stream> {
     let (voices, channels) = (voices.clone(), config.channels as usize);
-    let dt = 1.0 / config.sample_rate as f32;
+    let (mut fit, step) = (Fit::default(), RATE / config.sample_rate as f32);
     let fill = move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
         let mut voices = voices.lock().unwrap_or_else(PoisonError::into_inner);
         for frame in out.chunks_mut(channels) {
-            let [left, right] = mix(&mut voices, dt);
+            let [left, right] = fit.next(step, || mix(&mut voices)).map(|x| x.clamp(-1.0, 1.0));
             frame.fill(T::from_sample(0.0));
             match frame {
                 [one] => *one = T::from_sample((left + right) / 2.0),
@@ -220,7 +263,7 @@ mod tests {
         let synth = Synth { voices: Voices::default(), on: AtomicBool::new(true) };
         make(&synth);
         let mut voices = synth.voices.lock().unwrap();
-        (0..(seconds * 48000.0) as usize).map(|_| mix(&mut voices, 1.0 / 48000.0)).collect()
+        (0..(seconds * RATE) as usize).map(|_| mix(&mut voices)).collect()
     }
 
     fn loudest(part: &[[f32; 2]], ear: usize) -> f32 {
@@ -229,20 +272,35 @@ mod tests {
 
     #[test]
     fn sounds_are_heard_on_the_right_side_and_end() {
-        let s = render(|s| s.tone(440.0, 220.0, 0.1, 0.3, Wave::Sine, 1.0), 0.3);
-        assert!(loudest(&s, 1) > 0.2 && loudest(&s, 0) < 0.01);
+        let s = render(|s| s.tone(2440.0, 2220.0, 0.1, 0.3, Wave::Sine, Vec3::X), 0.3);
+        assert!(loudest(&s, 1) > 0.2 && loudest(&s, 1) > 2.0 * loudest(&s, 0));
         assert!(loudest(&s[9600..], 1) < 0.001);
-        let s = render(|s| s.noise_later(0.1, 3500.0, 0.05, 0.3, 0.0, Filter::High), 0.3);
-        assert_eq!(loudest(&s[..4700], 0), 0.0);
-        assert!(loudest(&s[4800..], 0) > 0.05);
+        let s = render(|s| s.noise_later(0.1, 3500.0, 0.05, 0.3, HEAD, Filter::High), 0.3);
+        assert_eq!(loudest(&s[..4300], 0), 0.0);
+        assert!(loudest(&s[4410..], 0) > 0.05);
     }
 
     #[test]
     fn a_lot_at_once_stays_in_bounds() {
         let s = render(
-            |s| (0..200).for_each(|i| s.noise(300.0 + 40.0 * i as f32, 0.5, 0.9, 0.0, Filter::Low)),
+            |s| (0..200).for_each(|i| s.noise(300.0 + 40.0 * i as f32, 0.5, 0.9, Vec3::new(i as f32 - 100.0, 30.0, 50.0), Filter::Low)),
             0.6,
         );
         assert!(s.iter().flatten().all(|x| x.is_finite() && x.abs() <= 0.8));
+    }
+
+    #[test]
+    fn other_sample_rates_keep_the_pitch() {
+        for rate in [44100.0, 48000.0, 96000.0] {
+            let (mut fit, mut n) = (Fit::default(), 0.0);
+            let mut mix = || {
+                n += 1.0;
+                [(n * DT * 1000.0 * TAU).sin(); 2]
+            };
+            let out: Vec<f32> = (0..rate as usize).map(|_| fit.next(RATE / rate, &mut mix)[0]).collect();
+            let waves = out.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+            assert!((998..=1001).contains(&waves), "{rate}: {waves}");
+            assert!(out.iter().all(|x| x.abs() < 1.01));
+        }
     }
 }

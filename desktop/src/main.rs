@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod controls;
+mod hrtf;
 mod hud;
 mod map;
 mod menu;

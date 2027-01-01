@@ -34,7 +34,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The "fast" profile skips the slow link-time optimization.
-      - run: cargo test --locked --profile fast -p sim -p server -p desktop
+      - run: cargo test --locked --profile fast -p sim -p game -p server -p desktop
 
   page:
     runs-on: ubuntu-24.04
