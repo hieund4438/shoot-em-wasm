@@ -5,16 +5,21 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 ## Game modes
 
 - **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Standing still makes shots more accurate, while running or jumping spreads them and makes the gun kick. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser, or on your computer in the desktop app.
-- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Everybody carries a pistol, a knife and, once bought, a bigger gun. Whoever goes down leaves their best gun on the ground until the end of the round, with the rounds that were in it, and anyone can take it. Sides swap after five rounds, and the first team to six wins.
+- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. An announcer tells when the bomb is planted or defused and who wins. Everybody carries a pistol, a knife and, once bought, a bigger gun. Whoever goes down leaves their best gun on the ground until the end of the round, with the rounds that were in it, and anyone can take it. Sides swap after five rounds, and the first team to six wins.
 - **20-second time loop**: clear each wave within 20 seconds. When time runs out it rewinds, and recordings of your earlier runs fight alongside you. Six waves, up to six loops each.
 
 In the arena and the bomb mode you always have a knife. It reaches two metres, takes down almost anyone with one stab in the back, and lets you run faster while you hold it.
+
+## Sound
+
+Wear headphones: shots, steps and the bomb come from where they happen, in front or behind, above or below. In the arena and the bomb mode, running can be heard from up to 26 metres away. Walking is much quieter, a knife in hand helps too, and a landing after a jump is the loudest step of all. Every gun has its own sound, so you can tell what an opponent holds. Walls make everything behind them quieter and duller. Bots do not listen.
 
 ## Controls
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
 | Move | WASD or arrow keys | Drag on the left side |
+| Walk quietly | Hold Shift | Drag only a little |
 | Aim | Mouse | Drag on the right side, or tilt the phone (turn it on in the menu) |
 | Shoot | Left click | Fire button, or automatic when aimed at a target |
 | Jump | Space | Jump button |

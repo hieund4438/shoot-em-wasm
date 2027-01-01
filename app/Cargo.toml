@@ -29,5 +29,5 @@ features = [
   "DeviceOrientationEvent", "Document", "DomRect", "DynamicsCompressorNode", "Element", "Event", "EventTarget",
   "BinaryType", "GainNode", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent",
   "Location", "MediaQueryList", "MouseEvent", "Navigator", "OscillatorNode", "OscillatorType", "Performance",
-  "PointerEvent", "Screen", "ScreenOrientation", "StereoPannerNode", "Storage", "WebSocket", "Window",
+  "PannerNode", "PanningModelType", "PointerEvent", "Screen", "ScreenOrientation", "Storage", "WebSocket", "Window",
 ]

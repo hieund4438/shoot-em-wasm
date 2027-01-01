@@ -481,7 +481,7 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
     let mut tracers = vec![];
     for e in events {
         match e {
-            Event::Shot { from, to, ghost } => {
+            Event::Shot { from, to, ghost, .. } => {
                 if !ghost {
                     clock.kick = 1.0;
                 }

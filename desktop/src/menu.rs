@@ -265,7 +265,7 @@ fn build(cmd: &mut Commands, m: &Maker, look: &Look, session: &Session, settings
             m.button(r, Do::Sound, if look.sound { "Sound: on" } else { "Sound: off" }, false, true);
             m.button(r, Do::Full, if look.full { "Fullscreen: on" } else { "Fullscreen: off" }, false, true);
         });
-        let keys = "WASD move, mouse aim and shoot, Space jump, R reload\n\
+        let keys = "WASD move, Shift walk quietly, mouse aim and shoot, Space jump, R reload\n\
             1 to 3, wheel or Q change weapons, E pick up a gun, hold E for the bomb\n\
             1 to 9 buy, Enter ready, Esc menu, F11 fullscreen";
         m.text(p, keys, 13.0, INK);

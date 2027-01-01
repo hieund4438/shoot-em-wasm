@@ -1,6 +1,7 @@
 //! Bevy front end. The page or the desktop app around it owns input, HUD and sound and reaches the
 //! running game through [`with`] and the functions below; the rules live in the `sim` crate.
 
+pub mod ears;
 mod guns;
 #[cfg(feature = "probe")]
 mod probe;
@@ -12,6 +13,7 @@ mod view_town;
 
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use ears::Place;
 use sim::{
     Event, Input, Phase, Sim, Slot, Swap, Vec3, io,
     io::Io,
@@ -41,9 +43,10 @@ pub struct Lens {
 #[derive(Clone, Debug)]
 pub struct Heard {
     pub event: Event,
-    /// -1 left to 1 right.
-    pub pan: f32,
-    /// Metres away; for `Hurt`, 1 straight ahead to -1 behind instead.
+    pub place: Place,
+    /// Where it comes from as an angle on a map, clockwise from ahead.
+    pub bearing: f32,
+    /// Metres away.
     pub dist: f32,
 }
 
@@ -226,6 +229,17 @@ pub fn tags() -> Vec<Tag> {
 }
 
 impl Lens {
+    /// Where a sound from `p` comes from: the direction as in [`Place`], the angle on a map and the distance.
+    fn place(&self, p: Vec3) -> (Vec3, f32, f32) {
+        let d = p - self.pos;
+        let (flat, ahead) = (sim::dir(self.yaw, 0.0), sim::dir(self.yaw, self.pitch));
+        let right = flat.cross(Vec3::Y);
+        let dist = d.length();
+        // What is this close is done by the player, whose head may have moved on a little since.
+        let at = if dist < 0.7 { Vec3::ZERO } else { Vec3::new(d.dot(right), d.dot(right.cross(ahead)), d.dot(ahead)) / dist };
+        (at, d.dot(right).atan2(d.dot(flat)), dist)
+    }
+
     /// The tag over somebody standing at `pos`, if it is on the screen.
     fn tag(&self, fighter: usize, pos: Vec3, health: f32, level: u32) -> Option<Tag> {
         let (sy, cy) = self.yaw.sin_cos();
@@ -300,15 +314,12 @@ impl Shared {
         (self.input.yaw, self.input.pitch) = (yaw, 0.0);
     }
 
+    /// The fighter through whose eyes the player sees.
+    fn watched(&self) -> usize {
+        if self.mode == Mode::Raid { self.raid.watched() } else { 0 }
+    }
+
     pub fn hear(&mut self, e: &Event) {
-        let (eye, yaw) = match self.mode {
-            Mode::Loop => (self.sim.player.eye(), self.sim.player.yaw),
-            Mode::Arena => (self.io.who[0].eye(), self.io.who[0].yaw),
-            Mode::Raid => {
-                let u = &self.raid.units[self.raid.watched()];
-                (u.eye(), u.yaw)
-            }
-        };
         let at = match e {
             Event::Shot { from, .. } | Event::Hurt { from } => *from,
             Event::Slash { at, .. }
@@ -319,15 +330,45 @@ impl Shared {
             | Event::Latched { at }
             | Event::Beep { at }
             | Event::Exploded { at } => *at,
-            _ => eye,
+            Event::Step { who, at, .. } if *who != self.watched() => *at,
+            _ => self.lens.pos,
         };
-        let d = at - eye;
-        let toward = d.normalize_or_zero();
-        let pan = toward.dot(sim::dir(yaw - std::f32::consts::FRAC_PI_2, 0.0));
-        let dist = match e {
-            Event::Hurt { .. } => toward.dot(sim::dir(yaw, 0.0)),
-            _ => d.length(),
+        // A shotgun sends one event per pellet, but makes one sound.
+        let again = |h: &Heard| matches!((&h.event, e), (Event::Shot { from: a, .. }, Event::Shot { from: b, .. }) if a == b);
+        if self.heard.iter().any(again) {
+            return;
+        }
+        let (toward, bearing, dist) = self.lens.place(at);
+        let solids = match self.mode {
+            Mode::Loop => &self.sim.solids,
+            Mode::Arena => &self.io.solids,
+            Mode::Raid => &self.raid.solids,
         };
-        self.heard.push(Heard { event: e.clone(), pan, dist });
+        let wall = if toward == Vec3::ZERO { 0.0 } else { sim::muffled(solids, self.lens.pos, at) };
+        self.heard.push(Heard { event: e.clone(), place: Place { toward, wall }, bearing, dist });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_are_seen_from_the_head() {
+        let close = |a: Vec3, b: Vec3| assert!(a.distance(b) < 1e-4, "{a} {b}");
+        let pos = Vec3::new(3.0, 1.6, -2.0);
+        // Looks along -x.
+        let lens = Lens { pos, yaw: std::f32::consts::FRAC_PI_2, ..Lens::default() };
+        for (to, at, bearing) in [(-Vec3::X, Vec3::Z, 0.0), (-Vec3::Z, Vec3::X, 90.0), (Vec3::Z, -Vec3::X, -90.0), (Vec3::Y, Vec3::Y, 0.0)] {
+            let heard = lens.place(pos + to * 5.0);
+            close(heard.0, at);
+            assert!((heard.1.to_degrees() - bearing).abs() < 0.01 && (heard.2 - 5.0).abs() < 1e-4);
+        }
+        close(lens.place(pos + Vec3::X * 5.0).0, -Vec3::Z);
+        // Looking down puts what is ahead above, but on a map it stays ahead.
+        let heard = Lens { pitch: -1.0, ..lens }.place(pos - Vec3::X * 5.0);
+        close(heard.0, Vec3::new(0.0, 1f32.sin(), 1f32.cos()));
+        assert!(heard.1.abs() < 1e-4);
+        assert_eq!(lens.place(pos + Vec3::X * 0.1).0, Vec3::ZERO);
     }
 }

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir,
+    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, footstep,
     io::{Gun, HALF, PARTS, Rng, gun},
     knife, nav::Grid, ray_sphere, town, wall_dist, wrap, yaw_of,
 };
@@ -346,6 +346,9 @@ pub struct Unit {
     /// Shots in the current spray.
     spray: f32,
     grounded: bool,
+    /// Metres since the last footstep.
+    #[serde(skip)]
+    stride: f32,
     cool: u32,
     #[serde(skip)]
     last_hurt: u32,
@@ -701,6 +704,7 @@ impl Raid {
             }
             match &mut event {
                 Event::RoundOver { won } => *won ^= team(me) == 1,
+                Event::Step { who, .. } => *who = renumber(me, *who),
                 Event::Died { by } => *by = renumber(me, *by),
                 Event::Frag { killer, victim, .. } => {
                     (*killer, *victim) = (renumber(me, *killer), renumber(me, *victim));
@@ -757,7 +761,10 @@ impl Raid {
             return;
         }
         match self.stage {
-            Stage::Buy => (self.stage, self.left) = (Stage::Live, LIVE),
+            Stage::Buy => {
+                (self.stage, self.left) = (Stage::Live, LIVE);
+                self.tell(To::All, Event::Go);
+            }
             Stage::Live => self.end_round(1 - self.attackers, Why::TimeUp),
             Stage::Over if self.score.contains(&GOAL) => {
                 self.stage = Stage::Done;
@@ -907,10 +914,16 @@ impl Raid {
         }
         u.yaw = input.yaw;
         u.pitch = input.pitch.clamp(-1.5, 1.5);
-        let mut body = Body { pos: u.pos, vel: u.vel, grounded: u.grounded };
+        let old = Body { pos: u.pos, vel: u.vel, grounded: u.grounded };
+        let mut body = old;
         // Hands are busy and feet still while at work on the bomb.
         let walk = if job.is_some() { Input { mv: Vec2::ZERO, jump: false, ..*input } } else { *input };
-        let jumped = body.walk(&walk, SPEED * u.arm().pace, &self.solids, HALF);
+        let speed = SPEED * u.arm().pace;
+        let jumped = body.walk(&walk, speed, &self.solids, HALF);
+        if let Some(loud) = footstep(&mut u.stride, &old, &body, speed) {
+            let hush = if u.slot == Slot::Knife { knife::HUSH } else { 1.0 };
+            self.events.push((To::All, Event::Step { who: i, at: body.pos, loud: loud * hush }));
+        }
         (u.pos, u.vel, u.grounded) = (body.pos, body.vel, body.grounded);
 
         let arm = u.arm();
@@ -1047,7 +1060,7 @@ impl Raid {
     fn shoot(&mut self, i: usize, o: Vec3, d: Vec3, gun: &Gun) {
         let (t, hit) = self.trace(i, o, d);
         let at = o + d * t.min(gun.range);
-        self.tell(To::By(i), Event::Shot { from: o, to: at, ghost: false });
+        self.tell(To::By(i), Event::Shot { from: o, to: at, gun: self.units[i].arm().model, ghost: false });
         if let Some((j, part)) = hit.filter(|_| t <= gun.range) {
             self.hurt(i, j, gun.dmg * part, o, at);
         }
@@ -1309,6 +1322,31 @@ mod tests {
         g
     }
 
+    /// Steps in two seconds of moving ahead, and the loudest of them.
+    fn steps(slot: Slot, input: Input) -> (usize, f32) {
+        let mut g = quiet(2);
+        g.units[0].slot = slot;
+        g.events.clear();
+        for _ in 0..HZ * 2 {
+            g.step(&Input { mv: Vec2::Y, ..input });
+        }
+        let loud = g.events.iter().filter_map(|(_, e)| match e {
+            Event::Step { who: 0, loud, .. } => Some(*loud),
+            _ => None,
+        });
+        (loud.clone().count(), loud.fold(0.0, f32::max))
+    }
+
+    #[test]
+    fn walking_and_the_knife_are_quieter_than_running() {
+        let walk = Input { slow: true, ..Input::default() };
+        let (run, slow, knife) = (steps(Slot::Side, Input::default()), steps(Slot::Side, walk), steps(Slot::Knife, Input::default()));
+        assert!((4..=6).contains(&run.0) && (2..=4).contains(&slow.0), "{run:?} {slow:?}");
+        assert!(run.1 == 1.0 && knife.1 < 0.7 && slow.1 < 0.3, "{run:?} {knife:?} {slow:?}");
+        // Landing gives a jump away, even out of a walk.
+        assert!(steps(Slot::Side, Input { jump: true, ..walk }).1 > 1.0);
+    }
+
     #[test]
     fn money_buys_only_what_it_covers_and_only_before_the_round() {
         let mut g = Raid::new(0, 1);
@@ -1320,6 +1358,7 @@ mod tests {
         g.ready();
         g.step(&Input::default());
         assert_eq!(g.stage, Stage::Live);
+        assert!(g.events.iter().any(|(_, e)| matches!(e, Event::Go)));
         assert!(!g.buy(0, Item::Arm(5)));
     }
 

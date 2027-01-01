@@ -12,6 +12,7 @@ const WALK: Input = Input {
     pitch: 0.0,
     fire: false,
     jump: false,
+    slow: false,
     reload: false,
     auto_fire: false,
     act: false,
@@ -71,6 +72,17 @@ fn unfinished_loops_fail_the_wave() {
     assert_eq!(s.phase, Phase::Failed);
     s.retry_wave();
     assert_eq!((s.phase, s.ghosts.len()), (Phase::Ready, 0));
+}
+
+#[test]
+fn walls_muffle_and_edges_let_sound_past() {
+    let wall = |half: f32, top: f32| [Solid { min: Vec3::new(-half, 0.0, -0.2), max: Vec3::new(half, top, 0.2) }];
+    let (ear, p) = (Vec3::new(0.0, EYE, 4.0), Vec3::new(0.0, 0.0, -4.0));
+    assert_eq!(muffled(&[], ear, p), 0.0);
+    assert_eq!(muffled(&wall(20.0, 5.0), ear, p), 1.0);
+    let crate_ = muffled(&wall(1.0, 1.2), ear, p);
+    assert!(crate_ > 0.0 && crate_ < 1.0, "{crate_}");
+    assert_eq!(muffled(&wall(20.0, 5.0), ear, ear), 0.0);
 }
 
 #[test]
@@ -146,6 +158,7 @@ fn bot(s: &Sim, seed: u32, yaw: &mut f32, pitch: &mut f32) -> Input {
         pitch: *pitch,
         fire: false,
         jump: !clear && s.tick % 50 == 0,
+        slow: false,
         reload: false,
         auto_fire: s.tick % 60 > 8,
         act: false,

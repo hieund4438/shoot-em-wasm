@@ -2,7 +2,7 @@
 //! and hand out better guns, from a pistol at level 1 to a minigun at level 25.
 
 use crate::{
-    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, knife, ray_sphere, wall_dist,
+    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, footstep, knife, ray_sphere, wall_dist,
     nav::{Grid, N}, wrap, yaw_of,
 };
 
@@ -169,6 +169,8 @@ pub struct Fighter {
     /// How far recoil has pushed the aim: right-to-left and up, in radians.
     pub recoil: Vec2,
     grounded: bool,
+    /// Metres since the last footstep.
+    stride: f32,
     cool: u32,
     last_hurt: u32,
     hurt_by: Option<usize>,
@@ -199,6 +201,7 @@ impl Fighter {
             shot_at: 0,
             recoil: Vec2::ZERO,
             grounded: true,
+            stride: 0.0,
             cool: 0,
             last_hurt: 0,
             hurt_by: None,
@@ -409,8 +412,13 @@ impl Io {
         let swapped = input.swap.is_some_and(|s| f.swap(s));
         f.yaw = input.yaw;
         f.pitch = input.pitch.clamp(-1.5, 1.5);
-        let mut body = Body { pos: f.pos, vel: f.vel, grounded: f.grounded };
-        let jumped = body.walk(input, SPEED * if f.knife { knife::PACE } else { 1.0 }, &self.solids, HALF);
+        let old = Body { pos: f.pos, vel: f.vel, grounded: f.grounded };
+        let mut body = old;
+        let (speed, hush) = if f.knife { (SPEED * knife::PACE, knife::HUSH) } else { (SPEED, 1.0) };
+        let jumped = body.walk(input, speed, &self.solids, HALF);
+        if let Some(loud) = footstep(&mut f.stride, &old, &body, speed) {
+            self.events.push(Event::Step { who: i, at: body.pos, loud: loud * hush });
+        }
         (f.pos, f.vel, f.grounded) = (body.pos, body.vel, body.grounded);
 
         f.safe = f.safe.saturating_sub(1);
@@ -524,7 +532,7 @@ impl Io {
         let (t, hit) = self.trace(i, o, d);
         let t_end = t.min(gun.range);
         let at = o + d * t_end;
-        self.events.push(Event::Shot { from: o, to: at, ghost: i != 0 });
+        self.events.push(Event::Shot { from: o, to: at, gun: gun_at(self.who[i].level), ghost: i != 0 });
         if let Some((j, part)) = hit.filter(|_| t <= gun.range) {
             self.hurt(i, j, gun.dmg * part, o, at);
         }

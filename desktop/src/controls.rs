@@ -74,6 +74,7 @@ pub fn play(
         g.input.yaw = wrap(g.input.yaw - turn.x);
         g.input.pitch = (g.input.pitch - turn.y).clamp(-1.5, 1.5);
         g.input.mv = mv;
+        g.input.slow = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         g.input.fire = buttons.pressed(MouseButton::Left);
         g.input.act = keys.pressed(KeyCode::KeyE);
         g.jump |= keys.just_pressed(KeyCode::Space);

@@ -29,6 +29,8 @@ const SPEED: f32 = 7.8;
 const RADIUS: f32 = 0.35;
 const HEIGHT: f32 = 1.8;
 const STEP: f32 = 0.45;
+/// Share of the speed that is left when walking on purpose.
+const SLOW: f32 = 0.5;
 const REWIND_TICKS: f32 = 80.0;
 const CLEAR_TICKS: u32 = 150;
 
@@ -46,6 +48,8 @@ pub struct Input {
     pub pitch: f32,
     pub fire: bool,
     pub jump: bool,
+    /// Walk instead of run, which is hard to hear.
+    pub slow: bool,
     pub reload: bool,
     /// Fire by itself while the crosshair is on something that can be hurt (touch default).
     pub auto_fire: bool,
@@ -107,7 +111,8 @@ pub enum LoopEnd {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
-    Shot { from: Vec3, to: Vec3, ghost: bool },
+    /// `gun` is its index in [`io::GUNS`], and 0 in the time loop.
+    Shot { from: Vec3, to: Vec3, gun: usize, ghost: bool },
     /// A swing with the knife, whether it hits or not.
     Slash { at: Vec3, ghost: bool },
     Hit { at: Vec3, ghost: bool },
@@ -120,6 +125,8 @@ pub enum Event {
     /// Another weapon is in hand.
     Swap,
     Jump,
+    /// A foot comes down, in the arena and the bomb mode. `loud` is 1 at a run.
+    Step { who: usize, at: Vec3, loud: f32 },
     LoopEnd(LoopEnd),
     LoopStart,
     WaveClear,
@@ -132,7 +139,10 @@ pub enum Event {
     Frag { killer: usize, victim: usize, xp: u32 },
     Orb,
     // Only in the bomb mode; fighters are numbered as above.
+    /// Everybody is back at the start, and the shop is open.
     RoundStart,
+    /// The shop is closed, and everybody can move.
+    Go,
     /// The bomb, ticking.
     Beep { at: Vec3 },
     Planted { at: Vec3 },
@@ -483,7 +493,7 @@ impl Sim {
     fn shoot(&mut self, o: Vec3, d: Vec3, ghost: bool) {
         let (t, hit) = self.trace(o, d);
         let at = o + d * t;
-        self.events.push(Event::Shot { from: o, to: at, ghost });
+        self.events.push(Event::Shot { from: o, to: at, gun: 0, ghost });
         let Some(i) = hit else { return };
         if self.shielded(i, d) {
             self.events.push(Event::Blocked { at, ghost });
@@ -599,7 +609,7 @@ impl Body {
         let blocked = |p: Vec3| solids.iter().find(|s| overlaps(p, s)).copied();
         let mv = input.mv.clamp_length_max(1.0);
         let (s, c) = input.yaw.sin_cos();
-        let want = Vec3::new(c * mv.x - s * mv.y, 0.0, -s * mv.x - c * mv.y) * speed;
+        let want = Vec3::new(c * mv.x - s * mv.y, 0.0, -s * mv.x - c * mv.y) * speed * if input.slow { SLOW } else { 1.0 };
         let grip = if self.grounded { 0.22 } else { 0.06 };
         self.vel.x += (want.x - self.vel.x) * grip;
         self.vel.z += (want.z - self.vel.z) * grip;
@@ -650,10 +660,44 @@ impl Body {
     }
 }
 
+/// How loud the footstep is that ends this tick of moving from `old` to `new`, if one does. `since` counts the
+/// metres from one step to the next, and `full` is the speed of a run.
+fn footstep(since: &mut f32, old: &Body, new: &Body, full: f32) -> Option<f32> {
+    if !new.grounded {
+        return None;
+    }
+    if !old.grounded && old.vel.y < -5.0 {
+        *since = 0.0;
+        return Some(1.3);
+    }
+    let moved = (new.pos - old.pos).with_y(0.0).length();
+    let share = moved / DT / full;
+    *since += moved;
+    if *since < 0.9 + 1.5 * share {
+        return None;
+    }
+    *since = 0.0;
+    Some(0.2 + 0.8 * ((share - 0.55) / 0.35).clamp(0.0, 1.0))
+}
+
 /// Distance to the first wall or the floor.
 fn wall_dist(solids: &[Solid], o: Vec3, d: Vec3) -> f32 {
     let floor = if d.y < 0.0 { -o.y / d.y } else { 80.0 };
     solids.iter().filter_map(|s| ray_box(o, d, s)).fold(floor.min(80.0), f32::min)
+}
+
+/// How much stands in the way of a sound from `p` to an ear at `ear`, from 0 for nothing to 1 for walls
+/// all around. Sound also gets past the edges of things.
+pub fn muffled(solids: &[Solid], ear: Vec3, p: Vec3) -> f32 {
+    // Feet are on the floor, which is not in the way.
+    let p = p + Vec3::Y * 0.4;
+    let side = (p - ear).cross(Vec3::Y).normalize_or_zero();
+    let ways = [Vec3::ZERO, side, -side, Vec3::Y * 1.5];
+    let blocked = ways.into_iter().filter(|way| {
+        let d = p + *way - ear;
+        wall_dist(solids, ear, d.normalize_or(Vec3::Y)) < d.length() - 0.05
+    });
+    blocked.count() as f32 / ways.len() as f32
 }
 
 fn overlaps(p: Vec3, s: &Solid) -> bool {
