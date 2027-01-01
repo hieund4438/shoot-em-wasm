@@ -3,7 +3,7 @@
 
 use crate::{
     Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, footstep, knife, ray_sphere, wall_dist,
-    nav::{Grid, N}, wrap, yaw_of,
+    nav::Grid, wrap, yaw_of,
 };
 
 pub const HALF: f32 = 36.0;
@@ -300,7 +300,7 @@ impl Io {
             tick: 0,
             who: vec![],
             orbs: vec![],
-            grid: Grid::new(&solids, false),
+            grid: Grid::new(&solids, HALF, false),
             solids,
             events: vec![],
             killer: 0,
@@ -330,7 +330,7 @@ impl Io {
 
     fn free_spot(&mut self) -> Vec3 {
         loop {
-            if let Some(p) = self.grid.ground(self.rng.below(N * N)) {
+            if let Some(p) = self.grid.ground(self.rng.below(self.grid.len())) {
                 return p;
             }
         }

@@ -252,6 +252,7 @@ fn solids() -> Vec<Solid> {
 pub static MAP: Map = Map {
     name: "Borgo",
     about: "a small Italian town with alleys, a market and a raised churchyard",
+    half: crate::io::HALF,
     solids,
     deck: Some(DECK),
     starts: [Vec3::new(1.0, 0.0, 29.5), Vec3::new(-4.0, 0.0, -30.0)],

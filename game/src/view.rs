@@ -16,9 +16,9 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     winit::{UpdateMode, WinitSettings},
 };
-use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{MAPS, TOWN}};
+use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{DUST, MAPS, TOWN}};
 
-use crate::{Lens, Mode, guns, view_io, view_raid, view_town, with};
+use crate::{Lens, Mode, guns, view_dust, view_io, view_raid, view_town, with};
 
 const SKY: Color = Color::srgb(0.96, 0.76, 0.56);
 
@@ -211,9 +211,9 @@ fn setup(
     let loop_root = cmd.spawn((Root(Mode::Loop, None), Transform::default(), Visibility::Hidden)).id();
     let io_root = cmd.spawn((Root(Mode::Arena, None), Transform::default(), Visibility::Hidden)).id();
     let raid_root = cmd.spawn((Root(Mode::Raid, None), Transform::default(), Visibility::Hidden)).id();
-    let maps = [0, 1].map(|k| {
-        cmd.spawn((Root(Mode::Raid, Some(k)), Transform::default(), Visibility::Hidden)).id()
-    });
+    let maps: Vec<Entity> = (0..MAPS.len())
+        .map(|k| cmd.spawn((Root(Mode::Raid, Some(k)), Transform::default(), Visibility::Hidden)).id())
+        .collect();
     let world = cmd.spawn((Transform::default(), Visibility::default())).id();
     cmd.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(600.0, 600.0))),
@@ -232,20 +232,30 @@ fn setup(
         };
     let floor_tex = images.add(texture(64, tiles));
     let cobbles = images.add(texture(64, view_town::cobbles));
+    let sand = images.add(texture(64, view_dust::sand));
     let mut places = vec![(loop_root, ARENA, sim::solids()), (io_root, sim::io::HALF, sim::io::solids())];
     for (k, map) in MAPS.iter().enumerate() {
-        // The town draws its own walls.
-        let solids = if k == TOWN { vec![] } else { (map.solids)() };
-        places.push((maps[k], sim::io::HALF, solids));
+        // Custom-rendered maps draw their own walls and props.
+        let solids = if matches!(k, TOWN | DUST) { vec![] } else { (map.solids)() };
+        places.push((maps[k], map.half, solids));
         view_raid::paint_sites(&mut cmd, &kit, maps[k], &map.sites);
     }
     view_town::setup(&mut cmd, &mut meshes, &mut mats, &mut images, maps[TOWN]);
+    view_dust::setup(&mut cmd, &mut meshes, &mut mats, &mut images, maps[DUST]);
     for (root, half, solids) in places {
         let town = root == maps[TOWN];
+        let dust = root == maps[DUST];
+        let (base_color, tex) = if town {
+            (Color::srgb(0.72, 0.62, 0.52), cobbles.clone())
+        } else if dust {
+            (Color::srgb(0.88, 0.76, 0.56), sand.clone())
+        } else {
+            (Color::srgb(0.90, 0.72, 0.54), floor_tex.clone())
+        };
         // floor with a tile grid
         let floor = mats.add(StandardMaterial {
-            base_color: if town { Color::srgb(0.72, 0.62, 0.52) } else { Color::srgb(0.90, 0.72, 0.54) },
-            base_color_texture: Some(if town { cobbles.clone() } else { floor_tex.clone() }),
+            base_color,
+            base_color_texture: Some(tex),
             uv_transform: Affine2::from_scale(Vec2::splat(half)),
             perceptual_roughness: 0.95,
             reflectance: 0.15,
@@ -274,7 +284,7 @@ fn setup(
                 &cream,
             );
         }
-        for i in (0..4).filter(|_| !town) {
+        for i in (0..4).filter(|_| !town && !dust) {
             let turn = Quat::from_rotation_y(i as f32 * FRAC_PI_2);
             for (y, h, extra, m) in [(1.6, 3.2, 0.0, &clay), (3.3, 0.3, 0.3, &cream)] {
                 cmd.spawn((
@@ -288,12 +298,12 @@ fn setup(
             }
         }
     }
-    // mesas on the horizon
+    // mesas on the horizon (kept well clear of the largest map's corners)
     for i in 0..18 {
         let a = i as f32 / 18.0 * TAU;
-        let r = 75.0 + (i * 37 % 11) as f32 * 6.0;
-        let h = 12.0 + (i * 53 % 13) as f32 * 2.6;
-        let w = 14.0 + (i * 29 % 7) as f32 * 3.0;
+        let r = 98.0 + (i * 37 % 11) as f32 * 6.0;
+        let h = 14.0 + (i * 53 % 13) as f32 * 2.6;
+        let w = 16.0 + (i * 29 % 7) as f32 * 3.0;
         slab(&mut cmd, world, Vec3::new(a.cos() * r, h / 2.0 - 1.0, a.sin() * r), Vec3::new(w, h, w), &mesa);
     }
 
@@ -329,7 +339,7 @@ fn setup(
         },
         CascadeShadowConfigBuilder {
             num_cascades: 1,
-            maximum_distance: 55.0,
+            maximum_distance: 75.0,
             ..default()
         }
         .build(),
@@ -343,7 +353,7 @@ fn setup(
         Tonemapping::KhronosPbrNeutral,
         DistanceFog {
             color: SKY,
-            falloff: FogFalloff::Linear { start: 35.0, end: 190.0 },
+            falloff: FogFalloff::Linear { start: 45.0, end: 220.0 },
             ..default()
         },
         if low.0 { Msaa::Off } else { Msaa::Sample4 },

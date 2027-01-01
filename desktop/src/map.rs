@@ -15,7 +15,6 @@ const RANGE: f32 = 24.0;
 const METRE: f32 = RANGE * 2.0 / SIDE as f32;
 /// Pixels per metre of the plan, which is drawn once and then only turned.
 const FINE: f32 = 6.0;
-const PLAN: usize = (HALF * 2.0 * FINE) as usize;
 
 type Rgb = [u8; 3];
 const FLOOR: Rgb = [255, 233, 207];
@@ -37,19 +36,24 @@ enum Shape {
 
 #[derive(Default)]
 pub struct Map {
+    half: f32,
+    side: usize,
     solids: Vec<[Vec3; 2]>,
     plan: Vec<Rgb>,
 }
 
 impl Map {
-    fn draw_plan(&mut self, solids: &[Solid], deck: Option<f32>, sites: &[Vec3]) {
+    fn draw_plan(&mut self, half: f32, solids: &[Solid], deck: Option<f32>, sites: &[Vec3]) {
         let now = || solids.iter().map(|s| [s.min, s.max]);
-        if !self.plan.is_empty() && now().eq(self.solids.iter().copied()) {
+        if !self.plan.is_empty() && self.half == half && now().eq(self.solids.iter().copied()) {
             return;
         }
+        let side = (half * 2.0 * FINE) as usize;
+        self.half = half;
+        self.side = side;
         self.solids = now().collect();
-        self.plan = vec![FLOOR; PLAN * PLAN];
-        let px = |metres: f32| (((metres + HALF) * FINE).round() as usize).min(PLAN);
+        self.plan = vec![FLOOR; side * side];
+        let px = |metres: f32| (((metres + half) * FINE).round().max(0.0) as usize).min(side);
         for s in solids {
             let colour = match Patch::of(s, deck) {
                 Some(Patch::Wall) => WALL,
@@ -58,12 +62,12 @@ impl Map {
                 None => continue,
             };
             for z in px(s.min.z)..px(s.max.z) {
-                self.plan[z * PLAN + px(s.min.x)..z * PLAN + px(s.max.x)].fill(colour);
+                self.plan[z * side + px(s.min.x)..z * side + px(s.max.x)].fill(colour);
             }
         }
         for site in sites {
             for z in px(site.z - SITE)..px(site.z + SITE) {
-                for p in &mut self.plan[z * PLAN + px(site.x - SITE)..z * PLAN + px(site.x + SITE)] {
+                for p in &mut self.plan[z * side + px(site.x - SITE)..z * side + px(site.x + SITE)] {
                     *p = std::array::from_fn(|k| ((p[k] as u32 * 3 + RED[k] as u32) / 4) as u8);
                 }
             }
@@ -73,14 +77,15 @@ impl Map {
     /// The plan as an RGBA picture around `centre`, looking along `yaw`.
     fn lay<'a>(&self, centre: Vec3, yaw: f32, out: &'a mut [u8]) -> Picture<'a> {
         let (sin, cos) = yaw.sin_cos();
+        let (half, side) = (self.half, self.side);
         for (i, pixel) in out.chunks_exact_mut(4).enumerate() {
             let x = ((i % SIDE) as f32 + 0.5) * METRE - RANGE;
             let y = ((i / SIDE) as f32 + 0.5) * METRE - RANGE;
             let (wx, wz) = (centre.x + x * cos + y * sin, centre.z - x * sin + y * cos);
-            let inside = wx.abs() < HALF && wz.abs() < HALF;
+            let inside = wx.abs() < half && wz.abs() < half;
             let c = if inside {
-                let at = |v: f32| ((v + HALF) * FINE) as usize;
-                self.plan[at(wz).min(PLAN - 1) * PLAN + at(wx).min(PLAN - 1)]
+                let at = |v: f32| ((v + half) * FINE) as usize;
+                self.plan[at(wz).min(side - 1) * side + at(wx).min(side - 1)]
             } else {
                 WALL
             };
@@ -92,7 +97,7 @@ impl Map {
 
     /// Paint the arena: everybody in it, and the EXP lying around.
     pub fn paint_arena(&mut self, io: &Io, yaw: f32, out: &mut [u8]) {
-        self.draw_plan(&io.solids, None, &[]);
+        self.draw_plan(HALF, &io.solids, None, &[]);
         let centre = io.who[0].pos;
         let mut to = self.lay(centre, yaw, out);
         for orb in &io.orbs {
@@ -106,7 +111,7 @@ impl Map {
 
     /// Paint what the player may know in the bomb mode.
     pub fn paint_raid(&mut self, r: &Raid, yaw: f32, out: &mut [u8]) {
-        self.draw_plan(&r.solids, r.map().deck, &r.map().sites);
+        self.draw_plan(r.map().half, &r.solids, r.map().deck, &r.map().sites);
         let me = r.watched();
         let centre = r.units[me].pos;
         let mut to = self.lay(centre, yaw, out);
@@ -225,9 +230,11 @@ mod tests {
 
     #[test]
     fn the_upper_floor_is_not_a_wall() {
-        let r = Raid::new(raid::TOWN, 1);
-        let mut map = Map::default();
-        map.draw_plan(&r.solids, r.map().deck, &r.map().sites);
-        assert!(map.plan.contains(&UPSTAIRS) && map.plan.contains(&WALL));
+        for map_id in [raid::TOWN, raid::DUST] {
+            let r = Raid::new(map_id, 1);
+            let mut map = Map::default();
+            map.draw_plan(r.map().half, &r.solids, r.map().deck, &r.map().sites);
+            assert!(map.plan.contains(&UPSTAIRS) && map.plan.contains(&WALL));
+        }
     }
 }

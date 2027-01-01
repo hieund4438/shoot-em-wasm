@@ -7,6 +7,7 @@ mod guns;
 mod probe;
 pub mod status;
 mod view;
+mod view_dust;
 mod view_io;
 pub mod view_raid;
 mod view_town;

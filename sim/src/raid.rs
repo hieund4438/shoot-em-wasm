@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, footstep,
+    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, dust, footstep,
     io::{Gun, HALF, PARTS, Rng, gun},
     knife, nav::Grid, ray_sphere, town, wall_dist, wrap, yaw_of,
 };
@@ -140,6 +140,8 @@ pub enum Why {
 pub struct Map {
     pub name: &'static str,
     pub about: &'static str,
+    /// Half the side of the square map, in metres.
+    pub half: f32,
     pub solids: fn() -> Vec<Solid>,
     /// Height of its upper floor, if it has one.
     pub deck: Option<f32>,
@@ -182,13 +184,16 @@ impl Patch {
     }
 }
 
-pub static MAPS: [&Map; 2] = [&DEPOT, &town::MAP];
+pub static MAPS: [&Map; 3] = [&DEPOT, &town::MAP, &dust::MAP];
 /// Index of the town in [`MAPS`].
 pub const TOWN: usize = 1;
+/// Index of the desert map in [`MAPS`].
+pub const DUST: usize = 2;
 
 static DEPOT: Map = Map {
     name: "Depot",
     about: "an open yard with containers, all on one level",
+    half: HALF,
     solids: depot,
     deck: None,
     starts: [Vec3::new(0.0, 0.0, 31.5), Vec3::new(0.0, 0.0, -31.5)],
@@ -514,7 +519,7 @@ impl Raid {
             tick: 0,
             humans,
             units: vec![Unit::default(); UNITS],
-            grid: Grid::new(&solids, true),
+            grid: Grid::new(&solids, MAPS[map].half, true),
             solids,
             events: vec![],
             stage: Stage::Buy,
@@ -907,6 +912,7 @@ impl Raid {
         let job = self.job(i).filter(|_| input.act);
         let aimed = input.auto_fire && self.aimed(i);
         let tick = self.tick;
+        let half = self.map().half;
         let u = &mut self.units[i];
         u.draw = u.draw.saturating_sub(1);
         if input.swap.is_some_and(|s| u.swap(s)) {
@@ -919,7 +925,7 @@ impl Raid {
         // Hands are busy and feet still while at work on the bomb.
         let walk = if job.is_some() { Input { mv: Vec2::ZERO, jump: false, ..*input } } else { *input };
         let speed = SPEED * u.arm().pace;
-        let jumped = body.walk(&walk, speed, &self.solids, HALF);
+        let jumped = body.walk(&walk, speed, &self.solids, half);
         if let Some(loud) = footstep(&mut u.stride, &old, &body, speed) {
             let hush = if u.slot == Slot::Knife { knife::HUSH } else { 1.0 };
             self.events.push((To::All, Event::Step { who: i, at: body.pos, loud: loud * hush }));
@@ -1127,7 +1133,8 @@ impl Raid {
             let d = u.pos - me.pos;
             let away = wrap(yaw_of(d) - me.yaw).abs();
             let grudge = me.hurt_by == Some(j) && self.tick - me.last_hurt < HZ * 2;
-            if d.length() > 48.0 || (away > 1.1 && !grudge && d.length() > 4.0) {
+            let sight = if self.map().half > HALF { self.map().half * 1.35 } else { 48.0 };
+            if d.length() > sight || (away > 1.1 && !grudge && d.length() > 4.0) {
                 continue;
             }
             let score = d.length() - if me.mind.target == Some(j) { 6.0 } else { 0.0 };
@@ -1208,7 +1215,8 @@ impl Raid {
             if let Some(j) = new.filter(|_| !self.attacking(i) && self.alarm.is_none()) {
                 // Call for help when the attack shows at a site.
                 let p = self.units[j].pos;
-                self.alarm = self.map().sites.iter().position(|s| flat(*s, p) < 17.0);
+                let reach = if self.map().half > HALF { self.map().half * 0.48 } else { 17.0 };
+                self.alarm = self.map().sites.iter().position(|s| flat(*s, p) < reach);
             }
         }
         let job = self.job(i).is_some();

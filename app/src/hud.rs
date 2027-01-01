@@ -307,6 +307,7 @@ pub fn draw_map(app: App, mut yaw: f64) {
                 (g.raid.units[who].pos, &g.raid.solids)
             }
         };
+        let half = if g.mode == Mode::Raid { g.raid.map().half } else { io::HALF };
         if g.mode != Mode::Loop {
             // Centred on the player and turned with them: up is ahead.
             let _ = c.translate(SIZE / 2.0, SIZE / 2.0);
@@ -314,8 +315,8 @@ pub fn draw_map(app: App, mut yaw: f64) {
             let _ = c.translate(-px(me.x), -px(me.z));
             c.set_stroke_style_str(WALL);
             c.set_line_width(5.0);
-            let side = io::HALF as f64 * 2.0 * ZOOM;
-            c.stroke_rect(px(-io::HALF), px(-io::HALF), side, side);
+            let side = half as f64 * 2.0 * ZOOM;
+            c.stroke_rect(px(-half), px(-half), side, side);
         }
         let deck = if g.mode == Mode::Raid { g.raid.map().deck } else { None };
         for s in solids {
