@@ -6,7 +6,7 @@ use game::{Heard, Mode};
 use leptos::prelude::*;
 use sim::{
     Event, LoopEnd, MAX_LOOPS, Phase, io,
-    raid::{HALF_TIME, Stage, Why},
+    raid::Stage,
 };
 use web_sys::{BiquadFilterType as Filter, OscillatorType as Wave};
 
@@ -280,15 +280,7 @@ fn level_up(app: App, level: u32) {
 }
 
 fn round_over(app: App, won: bool) {
-    let why = game::with(|g| match g.raid.last {
-        Some((_, Why::Exploded)) => "The bomb went off.",
-        Some((_, Why::Defused)) => "The bomb was defused.",
-        Some((_, Why::TimeUp)) => "Time ran out before the bomb was planted.",
-        _ if won => "All opponents are down.",
-        _ => "Your team is down.",
-    });
-    let swap = game::with(|g| g.raid.round == HALF_TIME);
-    let small = if swap { format!("{why} The teams swap sides.") } else { why.into() };
+    let small = game::with(|g| game::status::round_end(&g.raid, won));
     app.live.update_value(|l| l.banner(if won { "Round won" } else { "Round lost" }, small, 4000.0));
     if won {
         sound::chime(&[523.0, 659.0, 784.0], 110, 0.3, 0.2);

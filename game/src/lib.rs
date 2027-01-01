@@ -1,14 +1,15 @@
-//! Bevy front end. The page owns input, HUD and sound and reaches the running game through [`with`]
-//! and the functions below; the rules live in the `sim` crate.
+//! Bevy front end. The page or the desktop app around it owns input, HUD and sound and reaches the
+//! running game through [`with`] and the functions below; the rules live in the `sim` crate.
 
 mod guns;
 #[cfg(feature = "probe")]
 mod probe;
+pub mod status;
 mod view;
 mod view_io;
-mod view_raid;
+pub mod view_raid;
 
-use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use sim::{
     Event, Input, Phase, Sim, Vec3, io,
@@ -84,8 +85,8 @@ pub struct Lan {
     pub out: Vec<ToServer>,
 }
 
-thread_local! {
-    pub static SHARED: RefCell<Shared> = RefCell::new(Shared {
+static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
+    Mutex::new(Shared {
         mode: Mode::Arena,
         sim: Sim::new(0),
         io: Io::new(1, 0, 1),
@@ -97,16 +98,28 @@ thread_local! {
         reload: false,
         heard: vec![],
         lan: None,
-    });
-}
+    })
+});
 
+/// Calls must not be nested.
 pub fn with<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
-    SHARED.with_borrow_mut(f)
+    f(&mut SHARED.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Start rendering into `#game`. `low` drops shadows, bloom and antialiasing.
+/// The game in a window, ready to run. `low` drops shadows, bloom and antialiasing.
+pub use view::app;
+
+/// Start rendering into `#game`.
+#[cfg(target_arch = "wasm32")]
 pub fn start(low: bool) {
-    view::run(low);
+    use bevy::prelude::*;
+    let window = Window {
+        canvas: Some("#game".into()),
+        fit_canvas_to_parent: true,
+        prevent_default_event_handling: false,
+        ..default()
+    };
+    app(window, low).run();
 }
 
 /// Jump to a wave (0-based) with a clean slate.
