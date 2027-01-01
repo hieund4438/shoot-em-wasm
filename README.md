@@ -12,7 +12,7 @@ In the arena and the bomb mode you always have a knife. It reaches two metres, t
 
 ## Sound
 
-Wear headphones: shots, steps and the bomb come from where they happen, in front or behind, above or below. In the arena and the bomb mode, running can be heard from up to 26 metres away. Walking is much quieter, a knife in hand helps too, and a landing after a jump is the loudest step of all. Bots do not listen.
+Wear headphones: shots, steps and the bomb come from where they happen, in front or behind, above or below. In the arena and the bomb mode, running can be heard from up to 26 metres away. Walking is much quieter, a knife in hand helps too, and a landing after a jump is the loudest step of all. Every gun has its own sound, so you can tell what an opponent holds. Walls make everything behind them quieter and duller. Bots do not listen.
 
 ## Controls
 

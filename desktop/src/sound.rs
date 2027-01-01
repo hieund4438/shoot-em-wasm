@@ -15,98 +15,134 @@ use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use sim::Vec3;
+use game::ears::{self, Filter, HEAD, Place, Sound, Source, Wave};
 
 use crate::hrtf::{Ears, RATE};
 
-/// The place of sounds that have none.
-pub const HEAD: Vec3 = Vec3::ZERO;
 /// Seconds per sample. Everything is mixed at the same rate, and fitted to the device at the end.
 const DT: f32 = 1.0 / RATE;
+/// Loudness at which a sound has faded.
+const SILENCE: f32 = 0.0008;
+/// More voices at once would only be noise.
+const MOST: usize = 48;
 
-#[derive(Clone, Copy)]
-pub enum Wave {
-    Sine,
-    Triangle,
-    Saw,
-    Square,
+/// A second-order filter with the resonance that browsers use unless told otherwise.
+struct Biquad {
+    /// For this sample and the two before, and for the last two results.
+    share: [f32; 5],
+    past: [f32; 4],
 }
 
-#[derive(Clone, Copy)]
-pub enum Filter {
-    Low,
-    High,
+impl Biquad {
+    fn new(kind: Filter, freq: f32) -> Self {
+        let (sin, cos) = (TAU * (freq * DT).min(0.45)).sin_cos();
+        let alpha = sin / 2.0 / if kind == Filter::Band { 1.0 } else { 1.122 };
+        let (now, one, two) = match kind {
+            Filter::Low => ((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0),
+            Filter::High => ((1.0 + cos) / 2.0, -1.0 - cos, (1.0 + cos) / 2.0),
+            Filter::Band => (alpha, 0.0, -alpha),
+        };
+        let share = [now, one, two, 2.0 * cos, alpha - 1.0].map(|x| x / (1.0 + alpha));
+        Self { share, past: [0.0; 4] }
+    }
+
+    fn next(&mut self, x: f32) -> f32 {
+        let ([now, one, two, back, further], [x1, x2, y1, y2]) = (self.share, self.past);
+        let y = now * x + one * x1 + two * x2 + back * y1 + further * y2;
+        self.past = [x, x1, y, y1];
+        y
+    }
 }
 
-enum Source {
-    Tone { from: f32, to: f32, wave: Wave, phase: f32 },
-    Noise { freq: f32, filter: Filter, seed: u32, past: [f32; 4] },
+/// One of the sounds in a voice.
+struct Part {
+    sound: Sound,
+    /// How loud it is now, and what becomes of that with every sample.
+    vol: (f32, f32),
+    /// The same for the pitch of a tone.
+    pitch: (f32, f32),
+    /// How far into its wave a tone is.
+    phase: f32,
+    seed: u32,
+    filter: Biquad,
 }
 
+impl Part {
+    fn new(sound: Sound) -> Self {
+        let slide = |from: f32, to: f32| (from, (to / from).powf(DT / sound.len));
+        let (filter, pitch) = match sound.source {
+            Source::Noise { freq, filter } => (Biquad::new(filter, freq), (0.0, 0.0)),
+            Source::Tone { from, to, .. } => (Biquad::new(Filter::Low, 0.0), slide(from, to)),
+        };
+        Self { sound, vol: slide(sound.vol, SILENCE), pitch, phase: 0.0, seed: 0x9e3779b9, filter }
+    }
+
+    /// The next sample, `age` seconds after the beginning.
+    fn next(&mut self, age: f32) -> f32 {
+        if age >= self.sound.len {
+            return 0.0;
+        }
+        self.vol.0 *= self.vol.1;
+        self.vol.0 * match self.sound.source {
+            Source::Tone { wave, .. } => {
+                self.pitch.0 *= self.pitch.1;
+                self.phase = (self.phase + self.pitch.0 * DT).fract();
+                match wave {
+                    Wave::Sine => (self.phase * TAU).sin(),
+                    Wave::Triangle => 1.0 - 4.0 * (self.phase - 0.5).abs(),
+                    Wave::Saw => 2.0 * self.phase - 1.0,
+                    Wave::Square => if self.phase < 0.5 { 1.0 } else { -1.0 },
+                }
+            }
+            Source::Noise { .. } => {
+                self.seed ^= self.seed << 13;
+                self.seed ^= self.seed >> 17;
+                self.seed ^= self.seed << 5;
+                self.filter.next(self.seed as f32 / u32::MAX as f32 * 2.0 - 1.0)
+            }
+        }
+    }
+}
+
+/// Sounds that belong together, from one place.
 struct Voice {
-    source: Source,
+    parts: Vec<Part>,
     /// Seconds since it began; negative while it waits.
     age: f32,
     len: f32,
-    vol: f32,
+    /// What walls leave of it.
+    through: f32,
+    wall: Option<Biquad>,
     /// `None` for sounds without a place.
     ears: Option<Box<Ears>>,
 }
 
-/// Loudness at which a voice has faded.
-const SILENCE: f32 = 0.0008;
-/// More at once would only be noise.
-const MOST: usize = 48;
-
 impl Voice {
-    /// The next sample for the left and the right ear.
-    fn next(&mut self) -> [f32; 2] {
-        let x = self.sound();
-        match &mut self.ears {
-            Some(ears) => ears.hear(x),
-            None => [x * FRAC_1_SQRT_2; 2],
+    fn new(sounds: &[Sound], place: Place, delay: f32) -> Self {
+        let (through, highest) = place.muffle();
+        Self {
+            parts: sounds.iter().copied().map(Part::new).collect(),
+            age: -delay,
+            len: sounds.iter().map(|s| s.len).fold(0.0, f32::max),
+            through,
+            wall: highest.map(|freq| Biquad::new(Filter::Low, freq)),
+            ears: (place.toward != HEAD.toward).then(|| Box::new(Ears::new(place.toward))),
         }
     }
 
-    fn sound(&mut self) -> f32 {
+    /// The next sample for the left and the right ear.
+    fn next(&mut self) -> [f32; 2] {
         self.age += DT;
         if self.age < 0.0 {
-            return 0.0;
+            return [0.0; 2];
         }
-        let part = (self.age / self.len).min(1.0);
-        let fade = self.vol * (SILENCE / self.vol).powf(part);
-        fade * match &mut self.source {
-            Source::Tone { from, to, wave, phase } => {
-                *phase = (*phase + *from * (*to / *from).powf(part) * DT).fract();
-                match wave {
-                    Wave::Sine => (*phase * TAU).sin(),
-                    Wave::Triangle => 1.0 - 4.0 * (*phase - 0.5).abs(),
-                    Wave::Saw => 2.0 * *phase - 1.0,
-                    Wave::Square => if *phase < 0.5 { 1.0 } else { -1.0 },
-                }
-            }
-            Source::Noise { freq, filter, seed, past } => {
-                *seed ^= *seed << 13;
-                *seed ^= *seed >> 17;
-                *seed ^= *seed << 5;
-                let x = *seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
-                // A second-order filter with the resonance that browsers use unless told otherwise.
-                let w = TAU * (*freq * DT).min(0.45);
-                let (sin, cos) = w.sin_cos();
-                let alpha = sin / 2.0 / 1.122;
-                let b = match filter {
-                    Filter::Low => (1.0 - cos) / 2.0,
-                    Filter::High => (1.0 + cos) / 2.0,
-                };
-                let middle = match filter {
-                    Filter::Low => 2.0 * b,
-                    Filter::High => -2.0 * b,
-                };
-                let [x1, x2, y1, y2] = *past;
-                let y = (b * x + middle * x1 + b * x2 + 2.0 * cos * y1 - (1.0 - alpha) * y2) / (1.0 + alpha);
-                *past = [x, x1, y, y1];
-                y
-            }
+        let mut x = self.parts.iter_mut().map(|p| p.next(self.age)).sum::<f32>() * self.through;
+        if let Some(wall) = &mut self.wall {
+            x = wall.next(x);
+        }
+        match &mut self.ears {
+            Some(ears) => ears.hear(x),
+            None => [x * FRAC_1_SQRT_2; 2],
         }
     }
 }
@@ -140,39 +176,40 @@ impl Synth {
         self.on.store(on, Ordering::Relaxed);
     }
 
-    fn add(&self, source: Source, delay: f32, len: f32, vol: f32, at: Vec3) {
+    fn play_later(&self, delay: f32, sounds: &[Sound], place: Place) {
         if !self.on.load(Ordering::Relaxed) {
             return;
         }
+        let voice = Voice::new(sounds, place, delay);
         let mut voices = self.voices.lock().unwrap_or_else(PoisonError::into_inner);
         // Without a device nobody takes them away.
         if voices.len() < MOST {
-            let ears = (at != HEAD).then(|| Box::new(Ears::new(at)));
-            voices.push(Voice { source, age: -delay, len, vol, ears });
+            voices.push(voice);
         }
     }
 
-    fn tone_later(&self, delay: f32, from: f32, to: f32, len: f32, vol: f32, wave: Wave, at: Vec3) {
-        self.add(Source::Tone { from, to, wave, phase: 0.0 }, delay, len, vol, at);
+    /// Play sounds that belong together from one place.
+    pub fn play(&self, sounds: &[Sound], place: Place) {
+        self.play_later(0.0, sounds, place);
     }
 
     /// A tone sliding between two pitches.
-    pub fn tone(&self, from: f32, to: f32, len: f32, vol: f32, wave: Wave, at: Vec3) {
-        self.tone_later(0.0, from, to, len, vol, wave, at);
+    pub fn tone(&self, from: f32, to: f32, len: f32, vol: f32, wave: Wave, place: Place) {
+        self.play(&[ears::tone(from, to, len, vol, wave)], place);
     }
 
-    pub fn noise_later(&self, delay: f32, freq: f32, len: f32, vol: f32, at: Vec3, filter: Filter) {
-        self.add(Source::Noise { freq, filter, seed: 0x9e3779b9, past: [0.0; 4] }, delay, len, vol, at);
+    pub fn noise(&self, freq: f32, len: f32, vol: f32, place: Place, filter: Filter) {
+        self.play(&[ears::noise(freq, len, vol, filter)], place);
     }
 
-    pub fn noise(&self, freq: f32, len: f32, vol: f32, at: Vec3, filter: Filter) {
-        self.noise_later(0.0, freq, len, vol, at, filter);
+    pub fn noise_later(&self, delay: f32, freq: f32, len: f32, vol: f32, place: Place, filter: Filter) {
+        self.play_later(delay, &[ears::noise(freq, len, vol, filter)], place);
     }
 
     /// Notes one after another, `gap` seconds apart.
     pub fn chime(&self, notes: &[f32], gap: f32, len: f32, vol: f32) {
         for (i, &f) in notes.iter().enumerate() {
-            self.tone_later(i as f32 * gap, f, f, len, vol, Wave::Triangle, HEAD);
+            self.play_later(i as f32 * gap, &[ears::tone(f, f, len, vol, Wave::Triangle)], HEAD);
         }
     }
 }
@@ -257,7 +294,13 @@ fn build<T: SizedSample + FromSample<f32>>(
 
 #[cfg(test)]
 mod tests {
+    use sim::Vec3;
+
     use super::*;
+
+    fn from(toward: Vec3) -> Place {
+        Place { toward, wall: 0.0 }
+    }
 
     fn render(make: impl FnOnce(&Synth), seconds: f32) -> Vec<[f32; 2]> {
         let synth = Synth { voices: Voices::default(), on: AtomicBool::new(true) };
@@ -272,7 +315,7 @@ mod tests {
 
     #[test]
     fn sounds_are_heard_on_the_right_side_and_end() {
-        let s = render(|s| s.tone(2440.0, 2220.0, 0.1, 0.3, Wave::Sine, Vec3::X), 0.3);
+        let s = render(|s| s.tone(2440.0, 2220.0, 0.1, 0.3, Wave::Sine, from(Vec3::X)), 0.3);
         assert!(loudest(&s, 1) > 0.2 && loudest(&s, 1) > 2.0 * loudest(&s, 0));
         assert!(loudest(&s[9600..], 1) < 0.001);
         let s = render(|s| s.noise_later(0.1, 3500.0, 0.05, 0.3, HEAD, Filter::High), 0.3);
@@ -283,7 +326,7 @@ mod tests {
     #[test]
     fn a_lot_at_once_stays_in_bounds() {
         let s = render(
-            |s| (0..200).for_each(|i| s.noise(300.0 + 40.0 * i as f32, 0.5, 0.9, Vec3::new(i as f32 - 100.0, 30.0, 50.0), Filter::Low)),
+            |s| (0..200).for_each(|i| s.noise(300.0 + 40.0 * i as f32, 0.5, 0.9, from(Vec3::new(i as f32 - 100.0, 30.0, 50.0)), Filter::Low)),
             0.6,
         );
         assert!(s.iter().flatten().all(|x| x.is_finite() && x.abs() <= 0.8));
@@ -302,5 +345,38 @@ mod tests {
             assert!((998..=1001).contains(&waves), "{rate}: {waves}");
             assert!(out.iter().all(|x| x.abs() < 1.01));
         }
+    }
+
+    #[test]
+    fn walls_make_sounds_duller_and_quieter() {
+        let heard = |wall, filter| {
+            let s = render(|s| s.noise(2000.0, 0.3, 0.3, Place { wall, toward: Vec3::Z }, filter), 0.3);
+            s.iter().map(|s| s[0] * s[0]).sum::<f32>()
+        };
+        let (low, high) = (heard(1.0, Filter::Low) / heard(0.0, Filter::Low), heard(1.0, Filter::High) / heard(0.0, Filter::High));
+        assert!(low < 0.3 && high < low / 3.0, "{low} {high}");
+    }
+
+    /// Prints how loud things are next to each other.
+    #[test]
+    fn steps_shots_and_far_things_are_in_proportion() {
+        let level = |sounds: &[Sound], toward| {
+            let s = render(|s| s.play(sounds, from(toward)), 0.1);
+            10.0 * (s.iter().flatten().map(|x| x * x).sum::<f32>() / s.len() as f32).log10()
+        };
+        let step = |dist| level(&ears::step(9, Vec3::ONE, 1.0, dist).unwrap(), Vec3::Z);
+        let shot = |dist| level(&ears::shot(5, dist), Vec3::Z);
+        println!("step at 3, 10, 18 m: {:.0} {:.0} {:.0} dB", step(3.0), step(10.0), step(18.0));
+        println!("AK-47, own and at 10, 30 and 60 m: {:.0} {:.0} {:.0} {:.0} dB", shot(None), shot(Some(10.0)), shot(Some(30.0)), shot(Some(60.0)));
+        assert!(shot(None) > shot(Some(10.0)) && shot(Some(10.0)) > step(3.0) && step(3.0) > step(10.0));
+    }
+
+    #[test]
+    fn a_full_mix_is_quick_enough() {
+        let start = std::time::Instant::now();
+        render(|s| (0..MOST).for_each(|_| s.play(&ears::shot(4, Some(5.0)), from(Vec3::X))), 0.25);
+        let took = start.elapsed();
+        println!("a quarter second of {MOST} voices took {took:?}");
+        assert!(took < Duration::from_millis(250));
     }
 }

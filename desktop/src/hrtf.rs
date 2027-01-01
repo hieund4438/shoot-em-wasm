@@ -24,7 +24,7 @@ static KEMAR: &[u8; RISE.0 * TURN.0 * 2 * TAPS * 2] = include_bytes!("../hrtf/ke
 
 /// Both ears' view of one sound from a fixed direction.
 pub struct Ears {
-    /// For the left and the right ear.
+    /// For the left and the right ear, the latest sample last.
     taps: [[f32; TAPS]; 2],
     /// In samples.
     delay: [usize; 2],
@@ -54,7 +54,7 @@ impl Ears {
             let taps = &mut ears.taps[near ^ far];
             for (r, t, share) in corners {
                 let start = ((r * TURN.0 + t) * 2 + far) * TAPS * 2;
-                for (tap, b) in taps.iter_mut().zip(KEMAR[start..][..TAPS * 2].as_chunks().0) {
+                for (tap, b) in taps.iter_mut().rev().zip(KEMAR[start..][..TAPS * 2].as_chunks().0) {
                     *tap += i16::from_le_bytes(*b) as f32 / 8192.0 * share * FRAC_1_SQRT_2;
                 }
             }
@@ -70,7 +70,15 @@ impl Ears {
         (self.past[self.now], self.past[self.now + PAST]) = (x, x);
         let heard = std::array::from_fn(|ear| {
             let end = self.now + PAST - self.delay[ear];
-            self.past[end + 1 - TAPS..=end].iter().rev().zip(&self.taps[ear]).map(|(x, t)| x * t).sum()
+            let (past, taps) = (self.past[end + 1 - TAPS..=end].as_chunks::<8>().0, self.taps[ear].as_chunks::<8>().0);
+            // In eights, which the processor does at once.
+            let mut sum = [0.0; 8];
+            for (past, taps) in past.iter().zip(taps) {
+                for ((sum, x), t) in sum.iter_mut().zip(past).zip(taps) {
+                    *sum += x * t;
+                }
+            }
+            sum.iter().sum()
         });
         self.now = (self.now + 1) % PAST;
         heard
