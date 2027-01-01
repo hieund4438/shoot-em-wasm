@@ -7,6 +7,7 @@ mod probe;
 mod view;
 mod view_io;
 mod view_raid;
+mod view_town;
 
 use std::cell::RefCell;
 
@@ -74,7 +75,7 @@ thread_local! {
         mode: Mode::Arena,
         sim: Sim::new(0),
         io: Io::new(1, 0, 1),
-        raid: Raid::new(1),
+        raid: Raid::new(0, 1),
         lens: Lens::default(),
         input: Input::default(),
         paused: true,
@@ -111,10 +112,11 @@ pub fn start_arena(level: u32, xp: u32, seed: u32) {
     });
 }
 
-pub fn start_raid(seed: u32) {
+/// Start a match on one of [`raid::MAPS`].
+pub fn start_raid(map: usize, seed: u32) {
     with(|g| {
         g.mode = Mode::Raid;
-        g.raid = Raid::new(seed);
+        g.raid = Raid::new(map, seed);
         g.face_forward();
     });
 }

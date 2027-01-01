@@ -1,10 +1,10 @@
-//! Bomb mode: five against five over several rounds. Attackers plant a bomb at one of two sites and
+//! Bomb mode: five against five over several rounds, on one of several maps. Attackers plant a bomb at one of two sites and
 //! guard it until it goes off; defenders stop them or defuse it. Money buys guns between rounds.
 
 use crate::{
     Body, DT, EYE, Event, HZ, Input, Kind, Solid, Vec2, Vec3, dir,
-    io::{Grid, Gun, HALF, PARTS, Rng, gun},
-    ray_sphere, wall_dist, wrap, yaw_of,
+    io::{Gun, HALF, PARTS, Rng, gun},
+    nav::Grid, ray_sphere, town, wall_dist, wrap, yaw_of,
 };
 
 pub const TEAM: usize = 5;
@@ -29,10 +29,10 @@ const ARMOR: f32 = 0.75;
 /// Bots hurt the player less than each other: this is meant to be a relaxed game.
 const MERCY: f32 = 0.8;
 const REACH: f32 = 1.8;
+/// Things further up or down than this are on another floor.
+const FLOOR: f32 = 2.0;
 const BLAST: f32 = 16.0;
 
-/// Centres of the two bomb sites, A and B.
-pub const SITES: [Vec3; 2] = [Vec3::new(22.0, 0.0, -16.0), Vec3::new(-22.0, 0.0, -16.0)];
 /// Half the side of a site.
 pub const SITE: f32 = 4.5;
 
@@ -123,8 +123,60 @@ pub enum Why {
     AllDown,
 }
 
-/// Boxes as (centre x, centre z, half x, half z, height). Attackers start at +z, defenders at -z.
-pub fn solids() -> Vec<Solid> {
+/// A place to play, with what bots need to know about it. Attackers start at +z, defenders at -z.
+pub struct Map {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub solids: fn() -> Vec<Solid>,
+    /// Height of its upper floor, if it has one.
+    pub deck: Option<f32>,
+    /// Where the middle of each team starts: attackers, then defenders.
+    pub starts: [Vec3; 2],
+    /// Centres of the two bomb sites, A and B.
+    pub sites: [Vec3; 2],
+    /// Ways towards each site, for the attacking bots.
+    pub(crate) routes: [&'static [Vec3]; 2],
+    /// Where defending bots wait, by site, then in the middle.
+    pub(crate) posts: [[Vec3; 3]; 3],
+    /// What they watch from there.
+    pub(crate) watch: [Vec3; 3],
+}
+
+pub static MAPS: [&Map; 2] = [&DEPOT, &town::MAP];
+/// Index of the town in [`MAPS`].
+pub const TOWN: usize = 1;
+
+static DEPOT: Map = Map {
+    name: "Depot",
+    about: "an open yard with containers, all on one level",
+    solids: depot,
+    deck: None,
+    starts: [Vec3::new(0.0, 0.0, 31.5), Vec3::new(0.0, 0.0, -31.5)],
+    sites: [Vec3::new(22.0, 0.0, -16.0), Vec3::new(-22.0, 0.0, -16.0)],
+    routes: [
+        &[Vec3::new(32.0, 0.0, 1.0), Vec3::new(11.0, 0.0, -7.0)],
+        &[Vec3::new(-25.5, 0.0, 1.0), Vec3::new(-11.0, 0.0, -7.0)],
+    ],
+    posts: [
+        [Vec3::new(30.0, 0.0, -21.0), Vec3::new(16.0, 0.0, -19.0), Vec3::new(24.0, 0.0, -9.0)],
+        [Vec3::new(-32.0, 0.0, -21.0), Vec3::new(-15.0, 0.0, -17.0), Vec3::new(-23.0, 0.0, -9.0)],
+        [Vec3::new(0.0, 0.0, -17.0), Vec3::new(5.0, 0.0, -14.0), Vec3::new(-5.0, 0.0, -14.0)],
+    ],
+    watch: [Vec3::new(31.0, 0.0, 2.0), Vec3::new(-25.0, 0.0, 2.0), Vec3::new(0.0, 0.0, 4.0)],
+};
+
+impl Map {
+    /// The site around `p`, if any.
+    pub fn site_at(&self, p: Vec3) -> Option<usize> {
+        self.sites.iter().position(|s| {
+            let d = (p - *s).abs();
+            d.x < SITE && d.z < SITE && d.y < FLOOR
+        })
+    }
+}
+
+/// Boxes as (centre x, centre z, half x, half z, height).
+fn depot() -> Vec<Solid> {
     [
         // the two blocks between the lanes and the middle
         (-16.0, 14.0, 7.0, 8.0, 5.0),
@@ -171,25 +223,14 @@ pub fn solids() -> Vec<Solid> {
     .collect()
 }
 
-/// Ways towards each site, for the attacking bots.
-const ROUTES: [[Vec3; 2]; 2] = [
-    [Vec3::new(32.0, 0.0, 1.0), Vec3::new(11.0, 0.0, -7.0)],
-    [Vec3::new(-25.5, 0.0, 1.0), Vec3::new(-11.0, 0.0, -7.0)],
-];
-/// Where defending bots wait, by site, then in the middle.
-const POSTS: [[Vec3; 3]; 3] = [
-    [Vec3::new(30.0, 0.0, -21.0), Vec3::new(16.0, 0.0, -19.0), Vec3::new(24.0, 0.0, -9.0)],
-    [Vec3::new(-32.0, 0.0, -21.0), Vec3::new(-15.0, 0.0, -17.0), Vec3::new(-23.0, 0.0, -9.0)],
-    [Vec3::new(0.0, 0.0, -17.0), Vec3::new(5.0, 0.0, -14.0), Vec3::new(-5.0, 0.0, -14.0)],
-];
-
+/// Distance along the ground.
 fn flat(a: Vec3, b: Vec3) -> f32 {
     Vec2::new(a.x - b.x, a.z - b.z).length()
 }
 
-/// The site around `p`, if any.
-pub fn site_at(p: Vec3) -> Option<usize> {
-    SITES.iter().position(|s| (p.x - s.x).abs() < SITE && (p.z - s.z).abs() < SITE)
+/// Whether `b` can be reached with the hands from `a`.
+fn close(a: Vec3, b: Vec3, reach: f32) -> bool {
+    flat(a, b) < reach && (a.y - b.y).abs() < FLOOR
 }
 
 /// Ticks between two beeps with `left` ticks on the fuse.
@@ -279,6 +320,8 @@ impl Unit {
 
 /// The player is unit 0, on team 0.
 pub struct Raid {
+    /// Index in [`MAPS`].
+    pub map: usize,
     pub tick: u32,
     pub units: Vec<Unit>,
     pub solids: Vec<Solid>,
@@ -308,12 +351,13 @@ pub fn team(i: usize) -> usize {
 }
 
 impl Raid {
-    pub fn new(seed: u32) -> Self {
-        let solids = solids();
+    pub fn new(map: usize, seed: u32) -> Self {
+        let solids = (MAPS[map].solids)();
         let mut g = Raid {
+            map,
             tick: 0,
             units: vec![Unit::default(); UNITS],
-            grid: Grid::new(&solids),
+            grid: Grid::new(&solids, true),
             solids,
             events: vec![],
             stage: Stage::Buy,
@@ -336,6 +380,10 @@ impl Raid {
         }
         g.begin_round();
         g
+    }
+
+    pub fn map(&self) -> &'static Map {
+        MAPS[self.map]
     }
 
     pub fn attacking(&self, i: usize) -> bool {
@@ -369,8 +417,8 @@ impl Raid {
             if new_half || !u.alive() {
                 (u.arm, u.armor, u.kit) = (0, 0.0, false);
             }
-            let z = if attacking { 31.5 } else { -31.5 };
-            u.pos = Vec3::new((i % TEAM) as f32 * 2.4 - 4.8, 0.0, z);
+            let start = MAPS[self.map].starts[!attacking as usize];
+            u.pos = start + Vec3::X * ((i % TEAM) as f32 * 2.4 - 4.8);
             u.prev = u.pos;
             u.vel = Vec3::ZERO;
             (u.yaw, u.pitch) = (if attacking { 0.0 } else { std::f32::consts::PI }, 0.0);
@@ -382,10 +430,11 @@ impl Raid {
         self.site = self.rng.below(2);
         self.alarm = None;
         for i in 0..UNITS {
-            let (way, wait) = (self.rng.below(2), self.rng.below(HZ as usize * 5) as u32);
+            let ways = self.map().routes[self.site];
+            let (way, wait) = (self.rng.below(ways.len()), self.rng.below(HZ as usize * 5) as u32);
             self.units[i].mind.post = self.rng.below(3);
             if self.attacking(i) {
-                self.units[i].mind.via = Some(ROUTES[self.site][way]);
+                self.units[i].mind.via = Some(ways[way]);
                 self.units[i].mind.wait = wait;
             }
             if i > 0 {
@@ -524,10 +573,12 @@ impl Raid {
         match self.bomb {
             Bomb::Carried(i) if !self.units[i].alive() => {
                 let p = self.units[i].pos;
-                self.bomb = Bomb::Dropped(p.with_y(0.0));
+                // Where bots can get at it, and on the floor.
+                let at = self.grid.spots[self.grid.near(p)];
+                self.bomb = Bomb::Dropped(if flat(at, p) < 1.0 { p.with_y(at.y) } else { at });
             }
             Bomb::Dropped(p) => {
-                let near = |i: &usize| self.attacking(*i) && self.units[*i].alive() && flat(self.units[*i].pos, p) < 1.2;
+                let near = |i: &usize| self.attacking(*i) && self.units[*i].alive() && close(self.units[*i].pos, p, 1.2);
                 if let Some(i) = (0..UNITS).find(near) {
                     self.bomb = Bomb::Carried(i);
                 }
@@ -565,8 +616,8 @@ impl Raid {
             return None;
         }
         match self.bomb {
-            Bomb::Carried(j) if j == i && site_at(u.pos).is_some() => Some(PLANT),
-            Bomb::Planted { at, .. } if !self.attacking(i) && flat(at, u.pos) < REACH => {
+            Bomb::Carried(j) if j == i && self.map().site_at(u.pos).is_some() => Some(PLANT),
+            Bomb::Planted { at, .. } if !self.attacking(i) && close(at, u.pos, REACH) => {
                 Some(if u.kit { DEFUSE / 2 } else { DEFUSE })
             }
             _ => None,
@@ -647,7 +698,7 @@ impl Raid {
             Bomb::Carried(_) => {
                 let at = self.units[i].pos;
                 self.bomb = Bomb::Planted { at, left: FUSE };
-                self.alarm = site_at(at);
+                self.alarm = self.map().site_at(at);
                 self.pay(i, 300);
                 self.events.push(Event::Planted { at });
             }
@@ -775,7 +826,8 @@ impl Raid {
 
     /// Where bot `i` should be, and what to watch from there.
     fn orders(&self, i: usize) -> (Vec3, Vec3) {
-        let mind = &self.units[i].mind;
+        let (mind, map) = (&self.units[i].mind, self.map());
+        let site = map.sites[self.site];
         let around = |p: Vec3, r: f32| {
             let a = i as f32 * 2.4 + mind.phase;
             p + Vec3::new(a.cos(), 0.0, a.sin()) * r
@@ -783,9 +835,9 @@ impl Raid {
         if self.attacking(i) {
             return match self.bomb {
                 Bomb::Dropped(p) if self.is_closest(i, p) => (p, p),
-                Bomb::Planted { at, .. } => (around(at, 6.0), Vec3::new(0.0, 0.0, -26.0)),
-                Bomb::Carried(j) if j == i => (around(SITES[self.site], 1.5), SITES[self.site]),
-                _ => (around(SITES[self.site], 4.0), Vec3::new(0.0, 0.0, -28.0)),
+                Bomb::Planted { at, .. } => (around(at, 6.0), map.starts[1]),
+                Bomb::Carried(j) if j == i => (around(site, 1.5), site),
+                _ => (around(site, 4.0), map.starts[1]),
             };
         }
         if let Bomb::Planted { at, .. } = self.bomb {
@@ -797,8 +849,7 @@ impl Raid {
             Some(s) if home == 2 || i % TEAM >= 3 => s,
             _ => home,
         };
-        let watch = [Vec3::new(31.0, 0.0, 2.0), Vec3::new(-25.0, 0.0, 2.0), Vec3::new(0.0, 0.0, 4.0)][place];
-        (POSTS[place][(mind.post + i) % 3], watch)
+        (map.posts[place][(mind.post + i) % 3], map.watch[place])
     }
 
     fn think(&mut self, i: usize) -> Input {
@@ -811,7 +862,7 @@ impl Raid {
                 self.units[i].mind.via = None;
             }
         }
-        let goal = Grid::centre(self.grid.near(goal));
+        let goal = self.grid.spots[self.grid.near(goal)];
         if self.units[i].mind.think == 0 {
             let old = self.units[i].mind.target;
             let new = self.pick_target(i);
@@ -829,7 +880,7 @@ impl Raid {
             if let Some(j) = new.filter(|_| !self.attacking(i) && self.alarm.is_none()) {
                 // Call for help when the attack shows at a site.
                 let p = self.units[j].pos;
-                self.alarm = SITES.iter().position(|s| flat(*s, p) < 17.0);
+                self.alarm = self.map().sites.iter().position(|s| flat(*s, p) < 17.0);
             }
         }
         let job = self.job(i).is_some();
@@ -884,7 +935,7 @@ impl Raid {
             u.mind.path.clear();
         } else {
             u.mind.seen = 0;
-            out.act = job && (go == Vec3::ZERO || self.grid.0[Grid::at(u.pos)]);
+            out.act = job && (go == Vec3::ZERO || self.grid.spot(u.pos).is_some());
             let ahead = if go == Vec3::ZERO { watch - u.pos } else { go };
             look = Vec2::new(yaw_of(ahead) + (t * 0.8).sin() * 0.45, if out.act { -0.9 } else { 0.0 });
             out.reload = u.ammo * 2 < u.arm().gun.mag;
@@ -906,33 +957,25 @@ impl Raid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{io::N, overlaps};
+    use crate::overlaps;
 
     #[test]
-    fn every_free_square_can_be_reached() {
-        let g = Grid::new(&solids());
-        let start = g.near(Vec3::new(0.0, 0.0, 31.0));
-        let mut seen = vec![false; N * N];
-        let mut todo = vec![start];
-        seen[start] = true;
-        while let Some(i) = todo.pop() {
-            for j in [i + 1, i - 1, i + N, i - N] {
-                if g.0[j] && !seen[j] {
-                    seen[j] = true;
-                    todo.push(j);
+    fn bots_can_reach_every_place_they_are_sent_to() {
+        for (k, map) in MAPS.iter().enumerate() {
+            let g = Raid::new(k, 1);
+            let sent = map.posts.as_flattened().iter().chain(map.routes.into_iter().flatten()).chain(&map.sites);
+            for &p in sent.chain(&map.watch) {
+                assert!(g.grid.spot(p).is_some(), "{}: {p} is not a place to stand", map.name);
+                for start in map.starts {
+                    assert!(!g.grid.path(start, p).is_empty(), "{}: no way to {p}", map.name);
                 }
             }
-        }
-        let lost: Vec<_> = (0..N * N).filter(|&i| g.0[i] != seen[i]).map(Grid::centre).collect();
-        assert!(lost.is_empty(), "{lost:?}");
-        for p in POSTS.as_flattened().iter().chain(ROUTES.as_flattened()).chain(&SITES) {
-            assert!(g.0[Grid::at(*p)], "{p} is inside a wall");
         }
     }
 
     fn quiet(seed: u32) -> Raid {
         // Only the player and one opponent, far apart.
-        let mut g = Raid::new(seed);
+        let mut g = Raid::new(0, seed);
         for i in (1..UNITS).filter(|&i| i != TEAM) {
             g.units[i].hp = 0.0;
         }
@@ -944,7 +987,7 @@ mod tests {
 
     #[test]
     fn money_buys_only_what_it_covers_and_only_before_the_round() {
-        let mut g = Raid::new(1);
+        let mut g = Raid::new(0, 1);
         assert!(!g.buy(0, Item::Arm(5)));
         assert!(g.buy(0, Item::Arm(1)));
         assert_eq!((g.units[0].arm, g.units[0].money), (1, 100));
@@ -961,7 +1004,7 @@ mod tests {
         for defuse in [true, false] {
             let mut g = quiet(2);
             g.bomb = Bomb::Carried(0);
-            g.units[0].pos = SITES[0];
+            g.units[0].pos = DEPOT.sites[0];
             let act = Input { act: true, ..Input::default() };
             for _ in 0..PLANT {
                 g.step(&act);
@@ -989,7 +1032,7 @@ mod tests {
     fn letting_go_starts_the_work_over() {
         let mut g = quiet(3);
         g.bomb = Bomb::Carried(0);
-        g.units[0].pos = SITES[1];
+        g.units[0].pos = DEPOT.sites[1];
         for k in 0..PLANT * 2 {
             g.step(&Input { act: k % (PLANT - 1) != 0, ..Input::default() });
         }
@@ -1011,37 +1054,48 @@ mod tests {
         assert!(g.units[0].recoil.length() < 0.01);
     }
 
-    /// The player is steered like a bot. Prints how rounds end.
+    /// The player is steered like a bot. Prints how rounds end on each map.
     #[test]
     fn matches_finish_and_rounds_end_in_every_way() {
-        let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
-        for seed in 1..=12 {
-            let mut g = Raid::new(seed);
-            while g.stage != Stage::Done {
-                let i = if g.units[0].alive() { Input { act: g.job(0).is_some(), ..g.think(0) } } else { Input::default() };
-                if g.stage == Stage::Buy && g.left == BUY {
-                    g.shop_for(0);
+        for (k, map) in MAPS.iter().enumerate() {
+            let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
+            let (mut sites, mut upstairs) = ([0; 2], 0);
+            for seed in 1..=12 {
+                let mut g = Raid::new(k, seed);
+                while g.stage != Stage::Done {
+                    let i = if g.units[0].alive() { Input { act: g.job(0).is_some(), ..g.think(0) } } else { Input::default() };
+                    if g.stage == Stage::Buy && g.left == BUY {
+                        g.shop_for(0);
+                    }
+                    g.step(&i);
+                    for u in g.units.iter().filter(|u| u.alive()) {
+                        assert!(!g.solids.iter().any(|s| overlaps(u.pos, s)), "{}", u.pos);
+                        upstairs += (map.deck == Some(u.pos.y)) as u32;
+                    }
+                    for e in &g.events {
+                        match e {
+                            Event::RoundOver { .. } => {
+                                let (winner, why) = g.last.unwrap();
+                                ends[why as usize] += 1;
+                                by_attackers += (winner == g.attackers) as u32;
+                                rounds += 1;
+                            }
+                            Event::Planted { at } => sites[map.site_at(*at).unwrap()] += 1,
+                            _ => {}
+                        }
+                    }
+                    g.events.clear();
+                    ticks += 1;
+                    assert!(ticks < HZ * 60 * 60 * 6);
                 }
-                g.step(&i);
-                for u in g.units.iter().filter(|u| u.alive()) {
-                    assert!(!g.solids.iter().any(|s| overlaps(u.pos, s)), "{}", u.pos);
-                }
-                if g.events.iter().any(|e| matches!(e, Event::RoundOver { .. })) {
-                    let (winner, why) = g.last.unwrap();
-                    ends[why as usize] += 1;
-                    by_attackers += (winner == g.attackers) as u32;
-                    rounds += 1;
-                }
-                g.events.clear();
-                ticks += 1;
-                assert!(ticks < HZ * 60 * 60 * 6);
             }
-            println!("seed {seed}: {:?}, player {} kills {} deaths", g.score, g.units[0].kills, g.units[0].deaths);
+            println!(
+                "{}: {rounds} rounds, {} s each, attackers win {by_attackers}; exploded/defused/time/all down {ends:?}; \
+                 planted at A/B {sites:?}; {} s on the upper floor per round",
+                map.name, ticks / HZ / rounds, upstairs / HZ / rounds
+            );
+            assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");
+            assert!(sites.iter().all(|&n| n > 0), "{sites:?}");
         }
-        println!(
-            "{rounds} rounds, {} s each, attackers win {by_attackers}; exploded/defused/time/all down {ends:?}",
-            ticks / HZ / rounds
-        );
-        assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");
     }
 }

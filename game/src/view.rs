@@ -16,9 +16,9 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     winit::{UpdateMode, WinitSettings},
 };
-use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase};
+use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, raid::{MAPS, TOWN}};
 
-use crate::{Lens, Mode, guns, view_io, view_raid, with};
+use crate::{Lens, Mode, guns, view_io, view_raid, view_town, with};
 
 const SKY: Color = Color::srgb(0.96, 0.76, 0.56);
 
@@ -63,9 +63,9 @@ pub struct Kit {
     pub shirts: Vec<Handle<StandardMaterial>>,
 }
 
-/// Parents of everything that belongs to one mode only.
+/// Parents of everything that belongs to one mode only, or to one map of the bomb mode.
 #[derive(Component)]
-pub struct Root(Mode);
+pub struct Root(Mode, Option<usize>);
 #[derive(Component)]
 struct Sun;
 #[derive(Component)]
@@ -213,9 +213,12 @@ fn setup(
         shirts,
     };
 
-    let loop_root = cmd.spawn((Root(Mode::Loop), Transform::default(), Visibility::Hidden)).id();
-    let io_root = cmd.spawn((Root(Mode::Arena), Transform::default(), Visibility::Hidden)).id();
-    let raid_root = cmd.spawn((Root(Mode::Raid), Transform::default(), Visibility::Hidden)).id();
+    let loop_root = cmd.spawn((Root(Mode::Loop, None), Transform::default(), Visibility::Hidden)).id();
+    let io_root = cmd.spawn((Root(Mode::Arena, None), Transform::default(), Visibility::Hidden)).id();
+    let raid_root = cmd.spawn((Root(Mode::Raid, None), Transform::default(), Visibility::Hidden)).id();
+    let maps = [0, 1].map(|k| {
+        cmd.spawn((Root(Mode::Raid, Some(k)), Transform::default(), Visibility::Hidden)).id()
+    });
     let world = cmd.spawn((Transform::default(), Visibility::default())).id();
     cmd.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(600.0, 600.0))),
@@ -232,17 +235,22 @@ fn setup(
                 Transform::from_translation(c).with_scale(size),
             ));
         };
-    let floor_tex = images.add(tiles());
-    let places = [
-        (loop_root, ARENA, sim::solids()),
-        (io_root, sim::io::HALF, sim::io::solids()),
-        (raid_root, sim::io::HALF, sim::raid::solids()),
-    ];
+    let floor_tex = images.add(texture(64, tiles));
+    let cobbles = images.add(texture(64, view_town::cobbles));
+    let mut places = vec![(loop_root, ARENA, sim::solids()), (io_root, sim::io::HALF, sim::io::solids())];
+    for (k, map) in MAPS.iter().enumerate() {
+        // The town draws its own walls.
+        let solids = if k == TOWN { vec![] } else { (map.solids)() };
+        places.push((maps[k], sim::io::HALF, solids));
+        view_raid::paint_sites(&mut cmd, &kit, maps[k], &map.sites);
+    }
+    view_town::setup(&mut cmd, &mut meshes, &mut mats, &mut images, maps[TOWN]);
     for (root, half, solids) in places {
+        let town = root == maps[TOWN];
         // floor with a tile grid
         let floor = mats.add(StandardMaterial {
-            base_color: Color::srgb(0.90, 0.72, 0.54),
-            base_color_texture: Some(floor_tex.clone()),
+            base_color: if town { Color::srgb(0.72, 0.62, 0.52) } else { Color::srgb(0.90, 0.72, 0.54) },
+            base_color_texture: Some(if town { cobbles.clone() } else { floor_tex.clone() }),
             uv_transform: Affine2::from_scale(Vec2::splat(half)),
             perceptual_roughness: 0.95,
             reflectance: 0.15,
@@ -271,7 +279,7 @@ fn setup(
                 &cream,
             );
         }
-        for i in 0..4 {
+        for i in (0..4).filter(|_| !town) {
             let turn = Quat::from_rotation_y(i as f32 * FRAC_PI_2);
             for (y, h, extra, m) in [(1.6, 3.2, 0.0, &clay), (3.3, 0.3, 0.3, &cream)] {
                 cmd.spawn((
@@ -391,18 +399,20 @@ fn setup(
     cmd.insert_resource(kit);
 }
 
-fn tiles() -> Image {
-    const N: usize = 64;
-    let mut px = Vec::with_capacity(N * N * 4);
-    for y in 0..N {
-        for x in 0..N {
-            let line = x < 2 || y < 2;
-            let grain = ((x * 7 + y * 13 + x * y) % 9) as u8;
-            let v = if line { 188 } else { 240 + grain };
+fn tiles(x: usize, y: usize) -> u8 {
+    if x < 2 || y < 2 { 188 } else { 240 + ((x * 7 + y * 13 + x * y) % 9) as u8 }
+}
+
+/// A square grey texture that repeats.
+pub fn texture(side: usize, paint: fn(usize, usize) -> u8) -> Image {
+    let mut px = Vec::with_capacity(side * side * 4);
+    for y in 0..side {
+        for x in 0..side {
+            let v = paint(x, y);
             px.extend([v, v, v, 255]);
         }
     }
-    let size = Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: 1 };
+    let size = Extent3d { width: side as u32, height: side as u32, depth_or_array_layers: 1 };
     let mut img = Image::new(
         size,
         TextureDimension::D2,
@@ -629,9 +639,9 @@ fn gun(
 }
 
 fn roots(mut q: Query<(&Root, &mut Visibility)>) {
-    let mode = with(|g| g.mode);
+    let (mode, map) = with(|g| (g.mode, g.raid.map));
     for (r, mut v) in &mut q {
-        v.set_if_neq(if r.0 == mode { Visibility::Inherited } else { Visibility::Hidden });
+        v.set_if_neq(if r.0 == mode && r.1.is_none_or(|m| m == map) { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 

@@ -7,7 +7,9 @@ pub use glam::{Vec2, Vec3};
 
 pub mod io;
 pub mod level;
+mod nav;
 pub mod raid;
+pub mod town;
 pub use level::{Kind, Spec, solids, waves};
 
 pub const HZ: u32 = 60;

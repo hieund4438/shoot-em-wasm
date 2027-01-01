@@ -131,11 +131,11 @@ pub fn raid_state() -> Vec<f32> {
 /// Puts the player on site A with the bomb, or next to it once it is planted.
 #[wasm_bindgen]
 pub fn raid_cheat() {
-    use sim::raid::{Bomb, SITES};
+    use sim::raid::Bomb;
     with(|g| {
         let at = match g.raid.bomb {
             Bomb::Planted { at, .. } => at,
-            _ => SITES[0],
+            _ => g.raid.map().sites[0],
         };
         if g.raid.attacking(0) && !matches!(g.raid.bomb, Bomb::Planted { .. }) {
             g.raid.bomb = Bomb::Carried(0);
@@ -152,5 +152,16 @@ pub fn raid_wipe(side: usize) {
         for u in &mut g.raid.units[side * TEAM..][..TEAM] {
             u.hp = 0.0;
         }
+    });
+}
+
+/// Freezes the bomb mode and looks around from the player's eyes at a place.
+#[wasm_bindgen]
+pub fn raid_visit(x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
+    with(|g| {
+        g.paused = true;
+        let u = &mut g.raid.units[0];
+        u.pos = sim::Vec3::new(x, y, z);
+        (u.prev, u.yaw, u.pitch) = (u.pos, yaw, pitch);
     });
 }
