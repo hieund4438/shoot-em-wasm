@@ -22,7 +22,10 @@ canvas{display:block;outline:0}
 .stat{position:absolute;bottom:16px;display:flex;align-items:baseline;gap:8px;font-weight:600;font-size:14px;color:var(--ink);background:#ffe9cfcc;padding:4px 12px}
 .stat .num{font-size:42px}
 #hp{left:16px}#hp.low{background:var(--red);color:#fff}
-#gun{right:16px}
+#gun{right:16px}#gun .num:empty{display:none}
+#arms{position:absolute;right:16px;bottom:80px;margin:0;padding:0;list-style:none;display:grid;gap:3px;justify-items:end;font-size:14px;font-weight:600}
+#arms li{display:flex;gap:8px;padding:2px 10px;background:#ffe9cfcc}#arms b{opacity:.6}#arms .on{background:var(--ink);color:var(--sand)}
+.touch #arms{display:none}
 #cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px}
 #cross path{stroke:#fff;stroke-width:2.5;fill:none;paint-order:stroke;filter:drop-shadow(0 0 1px #2b0d1c) drop-shadow(0 0 1px #2b0d1c)}
 #cross{overflow:visible;--gap:max(0px,var(--spread,0px) - 5px)}
@@ -90,6 +93,7 @@ canvas{display:block;outline:0}
 #jump{right:116px;bottom:76px;width:62px;height:62px}
 #load{right:122px;bottom:150px;width:52px;height:52px}
 #skip,#use{right:34px;bottom:190px;width:52px;height:52px}
+#swap{right:188px;bottom:104px;width:52px;height:52px}
 #touch button.on{outline:4px solid var(--sand)}
 #stick{position:absolute;width:120px;height:120px;margin:-60px;border-radius:50%;background:#2b0d1c33;border:2px solid #ffe9cf99;left:88px;bottom:30px}
 #stick i{position:absolute;left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;background:#ffe9cfdd}

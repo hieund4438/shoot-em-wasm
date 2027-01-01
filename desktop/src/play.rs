@@ -99,6 +99,11 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
                     synth.tone(thump, 50.0, len as f32, vol * 0.8, Wave::Saw, 0.0);
                 }
             }
+            Event::Slash { ghost, .. } => {
+                let vol = if ghost { 0.5 * vol * vol } else { 0.3 };
+                synth.noise(2400.0, 0.13, vol, if ghost { pan } else { 0.0 }, Filter::High);
+            }
+            Event::Swap => synth.noise(3000.0, 0.05, 0.2, 0.0, Filter::High),
             Event::Hit { ghost: false, .. } => {
                 (show.hit, show.killed) = (Fade::new(0.18), false);
                 synth.tone(1250.0, 900.0, 0.05, 0.14, Wave::Square, 0.0);
@@ -165,7 +170,7 @@ pub fn lines(show: &Show, session: &Session) -> (String, String) {
     let down = game::with(|g| {
         let r = &g.raid;
         let out = r.stage == sim::raid::Stage::Live && !r.units[0].alive();
-        out.then(|| (r.units[0].killer.map(|k| (k, r.units[k].arm().gun.name)), r.watched()))
+        out.then(|| (r.units[0].killer.map(|(k, arm)| (k, status::weapon(arm))), r.watched()))
     });
     let Some((killer, watched)) = down else {
         return show.banner().map_or_else(Default::default, |(a, b)| (a.into(), b.into()));

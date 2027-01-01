@@ -2,11 +2,11 @@
 
 use game::{
     Mode, Tag,
-    status::{Me, RaidView, on_screen},
+    status::{Me, RaidView},
 };
 use leptos::prelude::*;
 use sim::{
-    Kind, MAX_LOOPS, Phase, Sim, io,
+    Kind, MAX_LOOPS, Phase, Sim, Slot, io,
     raid::{self, Bomb, Patch, Raid, SHOP, SITE, TEAM},
 };
 use wasm_bindgen::JsCast;
@@ -84,16 +84,7 @@ impl Hud {
 
     pub fn show_arena(&self, io: &io::Io, tan_y: f32) {
         let me = &io.who[0];
-        let max = io::max_hp(me.level);
-        put(self.me, Me {
-            hp: me.hp.max(0.0).ceil() as u32,
-            max_hp: Some(max as u32),
-            low: me.hp / max <= 0.3,
-            armor: 0,
-            ammo: (me.reload == 0).then_some(me.ammo),
-            aimed: io.aimed(0),
-            spread: on_screen(me.spread(), tan_y),
-        });
+        put(self.me, Me::in_arena(io, tan_y));
         let mut board: Vec<_> = (0..io.who.len()).collect();
         board.sort_by(|&a, &b| io.who[b].score().total_cmp(&io.who[a].score()));
         // The best five, or the best four and the player.
@@ -115,12 +106,10 @@ impl Hud {
     pub fn show_loop(&self, s: &Sim, aimed: bool) {
         put(self.me, Me {
             hp: s.player.hp.max(0.0).round() as u32,
-            max_hp: None,
             low: s.player.hp <= 30.0,
-            armor: 0,
             ammo: (s.player.reload == 0).then_some(s.player.ammo),
             aimed,
-            spread: 0,
+            ..Me::default()
         });
         let left = s.limit.saturating_sub(s.view_tick()) as f32 * sim::DT;
         put(self.looped, LoopView {
@@ -162,6 +151,10 @@ pub fn HudView() -> impl IntoView {
                 <u><i style=health></i></u>
             </div>
         }
+    };
+    let weapon = move |i: usize| {
+        let name = move || me.with(|m| m.arms[i]);
+        view! { <li class:off=move || name().is_none() class:on=move || me.with(|m| m.slot == Slot::ALL[i])><b>{i + 1}</b>{name}</li> }
     };
     let seconds = move |i: usize| view! { <i class:on=move || (i as f32) < looped.with(|l| l.left)></i> };
     view! {
@@ -210,9 +203,10 @@ pub fn HudView() -> impl IntoView {
                 <span class="rd">{move || me.with(|m| format!("{} armor", m.armor))}</span>
             </div>
             <div id="gun" class="stat">
-                <span class="num">{move || me.with(|m| m.ammo.map_or("–".into(), |a| a.to_string()))}</span>
-                <span>{move || me.with(|m| if m.ammo.is_some() { "rounds" } else { "reloading" })}</span>
+                <span class="num">{move || me.with(|m| m.rounds().0)}</span>
+                <span>{move || me.with(|m| m.rounds().1)}</span>
             </div>
+            <ol id="arms" class="arn rd">{(0..Slot::ALL.len()).map(weapon).collect_view()}</ol>
             <button id="fullBtn" aria-label=move || if app.is_full.get() { "Exit fullscreen" } else { "Fullscreen" }
                 on:click=move |_| app.toggle_fullscreen()>
                 <svg viewBox="0 0 24 24"><path d=move || if app.is_full.get() {

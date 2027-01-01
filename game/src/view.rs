@@ -16,7 +16,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     winit::{UpdateMode, WinitSettings},
 };
-use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, raid::{MAPS, TOWN}};
+use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{MAPS, TOWN}};
 
 use crate::{Lens, Mode, guns, view_io, view_raid, view_town, with};
 
@@ -57,6 +57,7 @@ pub struct Kit {
     pub trace_ghost: Handle<StandardMaterial>,
     pub white: Handle<StandardMaterial>,
     pub metal: Handle<StandardMaterial>,
+    pub blade: Handle<StandardMaterial>,
     pub wood: Handle<StandardMaterial>,
     pub cream: Handle<StandardMaterial>,
     pub olive: Handle<StandardMaterial>,
@@ -158,6 +159,7 @@ fn setup(
     let dial_off = matte(0.70, 0.52, 0.38);
     let mesa = matte(0.86, 0.55, 0.42);
     let metal = matte(0.31, 0.29, 0.33);
+    let blade = matte(0.80, 0.82, 0.86);
     let wood = matte(0.56, 0.28, 0.13);
     let container = matte(0.33, 0.45, 0.56);
     let olive = matte(0.40, 0.41, 0.24);
@@ -199,6 +201,7 @@ fn setup(
         steel,
         dial_off,
         metal,
+        blade,
         wood,
         olive,
         cream: cream.clone(),
@@ -592,20 +595,23 @@ fn gun(
     gun: Single<(Entity, &mut Gun, &mut Transform, &mut Visibility)>,
     mut flash: Query<&mut Transform, (With<Flash>, Without<Gun>)>,
 ) {
-    let (reload, vel, show, model) = with(|g| match g.mode {
+    // `draw` and `swing` run from 1 to 0.
+    let (reload, vel, show, model, draw, swing) = with(|g| match g.mode {
         Mode::Loop => {
             let p = &g.sim.player;
             let part = p.reload as f32 / sim::RELOAD as f32;
-            (part, p.vel, g.sim.phase != Phase::Rewind, guns::LOOP_GUN)
+            (part, p.vel, g.sim.phase != Phase::Rewind, guns::LOOP_GUN, 0.0, 0.0)
         }
         Mode::Arena => {
             let p = &g.io.who[0];
             let part = p.reload as f32 / p.gun().reload as f32;
-            (part, p.vel, p.alive(), sim::io::gun_at(p.level))
+            let model = if p.knife { knife::MODEL } else { sim::io::gun_at(p.level) };
+            (part, p.vel, p.alive(), model, p.draw as f32 / knife::DRAW as f32, p.swing())
         }
         Mode::Raid => {
             let u = &g.raid.units[g.raid.watched()];
-            (u.reload as f32 / u.arm().gun.reload as f32, u.vel, u.alive(), u.arm().model)
+            let part = if u.reload > 0 { u.reload as f32 / u.arm().gun.reload as f32 } else { 0.0 };
+            (part, u.vel, u.alive(), u.arm().model, u.draw as f32 / knife::DRAW as f32, u.swing())
         }
     });
     let (id, mut held, mut t, mut vis) = gun.into_inner();
@@ -629,6 +635,18 @@ fn gun(
     let bob = Vec2::new((clock.time * 9.0).sin(), (clock.time * 18.0).sin().abs()) * 0.010 * pace;
     t.translation = Vec3::new(0.22 + bob.x, -0.20 + bob.y - dip * 0.14, -0.58 + k * 0.05);
     t.rotation = Quat::from_euler(EulerRot::YXZ, 0.03, k * 0.08 - dip * 0.9, dip * 0.5);
+    if draw > 0.0 {
+        // Comes up from below.
+        t.translation.y -= 0.22 * draw * draw;
+        t.rotate_local_x(-0.7 * draw * draw);
+    }
+    if model == knife::MODEL {
+        // Cuts across from the right: quickly there, slowly back.
+        let (cut, back) = (((1.0 - swing) / 0.3).min(1.0), (swing / 0.7).min(1.0));
+        let arc = if swing > 0.0 { (cut * PI / 2.0).sin() * back } else { 0.0 };
+        t.translation += Vec3::new(-0.26 * arc, 0.05 * arc, -0.16 * arc);
+        t.rotation *= Quat::from_euler(EulerRot::YXZ, 0.25 + 0.9 * arc, 0.35 - 0.3 * arc, -0.3 - 0.9 * arc);
+    }
     *vis = if show { Visibility::Inherited } else { Visibility::Hidden };
     for mut f in &mut flash {
         f.scale = Vec3::splat(if k > 0.72 { 0.05 } else { 0.0 });

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use game::{Heard, Mode};
+use game::{Heard, Mode, status};
 use leptos::prelude::*;
 use sim::{
     Event, LoopEnd, MAX_LOOPS, Phase, io,
@@ -142,7 +142,7 @@ fn show_arena(app: App) {
     let (dead, killer, gun) = game::with(|g| {
         app.hud.show_arena(&g.io, g.lens.tan_y);
         let killer = g.io.killer;
-        (g.io.who[0].dead, killer, g.io.who[killer].gun().name)
+        (g.io.who[0].dead, killer, g.io.killed_with)
     });
     app.hud.tags.set(game::tags());
     if dead > 0 {
@@ -154,16 +154,15 @@ fn show_arena(app: App) {
 }
 
 fn show_raid(app: App) {
-    let (stage, down, killer, gun, watched) = game::with(|g| {
+    let (stage, down, killer, watched) = game::with(|g| {
         let r = &g.raid;
         app.hud.show_raid(r, g.lan.as_ref().map(|l| l.mirror.ready), g.lens.tan_y);
-        let killer = r.units[0].killer;
-        (r.stage, !r.units[0].alive(), killer, killer.map(|k| r.units[k].arm().gun.name), r.watched())
+        (r.stage, !r.units[0].alive(), r.units[0].killer, r.watched())
     });
     app.hud.tags.set(game::tags());
     if stage == Stage::Live && down {
-        let big = killer.map_or("You are down".into(), |k| format!("{} got you", app.name(k)));
-        let gun = gun.map(|g| format!("{g}. ")).unwrap_or_default();
+        let big = killer.map_or("You are down".into(), |(k, _)| format!("{} got you", app.name(k)));
+        let gun = killer.map(|(_, arm)| format!("{}. ", status::weapon(arm))).unwrap_or_default();
         let small = if watched > 0 { format!("{gun}Watching {}", app.name(watched)) } else { String::new() };
         app.hud.say(big, small);
     } else {
@@ -280,7 +279,7 @@ fn level_up(app: App, level: u32) {
 }
 
 fn round_over(app: App, won: bool) {
-    let small = game::with(|g| game::status::round_end(&g.raid, won));
+    let small = game::with(|g| status::round_end(&g.raid, won));
     app.live.update_value(|l| l.banner(if won { "Round won" } else { "Round lost" }, small, 4000.0));
     if won {
         sound::chime(&[523.0, 659.0, 784.0], 110, 0.3, 0.2);
@@ -301,6 +300,11 @@ fn happen(app: App, Heard { event, pan, dist }: Heard) {
             noise(2600.0, 0.12, 0.5, 0.0, Filter::Lowpass);
             tone(210.0, 55.0, 0.11, 0.4, Wave::Sawtooth, 0.0);
         }
+        Event::Slash { ghost, .. } => {
+            let (vol, pan) = if ghost { (0.5 * vol * vol, pan) } else { (0.3, 0.0) };
+            noise(2400.0, 0.13, vol, pan, Filter::Highpass);
+        }
+        Event::Swap => noise(3000.0, 0.05, 0.2, 0.0, Filter::Highpass),
         Event::Hit { ghost: false, .. } => {
             hud::hit_mark(false);
             tone(1250.0, 900.0, 0.05, 0.14, Wave::Square, 0.0);

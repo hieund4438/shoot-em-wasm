@@ -29,14 +29,14 @@ struct Person {
 }
 
 impl Person {
-    /// What to do in the next tick. Jump and reload count once.
+    /// What to do in the next tick. Jump, reload and a change of weapons count once.
     fn take_input(&mut self) -> Input {
         self.silent += 1;
         if self.silent > SILENCE {
             self.input = Input { yaw: self.input.yaw, pitch: self.input.pitch, ..Input::default() };
         }
         let now = self.input;
-        (self.input.jump, self.input.reload) = (false, false);
+        (self.input.jump, self.input.reload, self.input.swap) = (false, false, None);
         now
     }
 
@@ -48,6 +48,7 @@ impl Person {
             pitch: sound(new.pitch),
             jump: new.jump || self.input.jump,
             reload: new.reload || self.input.reload,
+            swap: new.swap.or(self.input.swap),
             ..new
         };
         self.silent = 0;
@@ -245,7 +246,7 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::lan::{Mirror, unpack};
+    use sim::{Slot, Swap, lan::{Mirror, unpack}};
     use tokio::sync::mpsc::{Receiver, channel};
 
     /// A page without a screen.
@@ -312,7 +313,7 @@ mod tests {
         room.hear(1, ToServer::Ready);
         room.step();
         a.read();
-        assert_eq!((a.raid.units[0].arm, a.raid.stage, a.mirror.ready), (1, Stage::Buy, (1, 2)));
+        assert_eq!((a.raid.units[0].held(), a.raid.stage, a.mirror.ready), (1, Stage::Buy, (1, 2)));
         room.hear(2, ToServer::Ready);
         room.step();
         room.step();
@@ -337,6 +338,13 @@ mod tests {
         }
         a.read();
         b.read();
+        // A change of weapons counts even if more input comes before the next tick.
+        room.hear(1, ToServer::Act(Input { swap: Some(Swap::To(Slot::Knife)), ..Input::default() }));
+        room.hear(1, ToServer::Act(Input::default()));
+        room.step();
+        a.read();
+        b.read();
+        assert_eq!((a.raid.units[0].slot, b.raid.units[TEAM].slot), (Slot::Knife, Slot::Knife));
         let moved = start.distance(a.raid.units[0].pos);
         assert!((1.0..3.5).contains(&moved), "{moved}");
         assert_eq!(a.raid.units[0].pos, b.raid.units[TEAM].pos);

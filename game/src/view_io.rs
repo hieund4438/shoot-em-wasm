@@ -1,9 +1,12 @@
 //! Bots, in the arena and the bomb mode, and the arena's EXP orbs.
 
+use std::f32::consts::PI;
+
 use bevy::{light::NotShadowCaster, prelude::*};
 use sim::{
     DT, Vec3 as Point,
     io::{FIGHTERS, MAX_ORBS, gun_at},
+    knife,
     raid::{Bomb, TEAM, UNITS},
 };
 
@@ -38,6 +41,8 @@ struct Look {
     /// Ticks since it was last hit.
     hit: u32,
     gun: usize,
+    /// How far into a slash, from 1 to 0.
+    swing: f32,
     crown: bool,
 }
 
@@ -54,6 +59,7 @@ fn look(g: &Shared, i: usize) -> Option<Look> {
             shown: u.alive() && i != r.watched(),
             hit: r.tick.saturating_sub(u.hit_at),
             gun: u.arm().model,
+            swing: u.swing(),
             crown: r.bomb == Bomb::Carried(i) && i < TEAM,
         });
     }
@@ -67,7 +73,8 @@ fn look(g: &Shared, i: usize) -> Option<Look> {
         // Blink while protected after coming back.
         shown: f.alive() && (f.safe == 0 || f.safe / 6 % 2 == 0),
         hit: g.io.tick.saturating_sub(f.hit_at),
-        gun: gun_at(f.level),
+        gun: if f.knife { knife::MODEL } else { gun_at(f.level) },
+        swing: f.swing(),
         crown: g.io.rank(i) == 1,
     })
 }
@@ -180,7 +187,7 @@ pub fn guns(mut cmd: Commands, kit: Res<Kit>, mut q: Query<(Entity, &mut BotGun,
                 cmd.entity(id).despawn_related::<Children>();
                 guns::build(&mut cmd, &kit, id, f.gun, true);
             }
-            t.rotation = Quat::from_rotation_x(f.pitch);
+            t.rotation = Quat::from_euler(EulerRot::YXZ, (f.swing * PI).sin() * 1.2, f.pitch, 0.0);
         }
     });
 }

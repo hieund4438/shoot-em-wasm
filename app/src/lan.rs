@@ -55,14 +55,13 @@ impl Lan {
     pub fn send_frame(&self, running: bool) {
         let frame = game::with(|g| {
             let lan = g.lan.as_mut()?;
-            let (jump, reload) = (std::mem::take(&mut g.jump), std::mem::take(&mut g.reload));
-            let input = if running {
-                Input { jump, reload, ..g.input }
-            } else {
+            let out = std::mem::take(&mut lan.out);
+            let mut input = g.take_input();
+            if !running {
                 // Stand still while the menu is open.
-                Input { yaw: g.input.yaw, pitch: g.input.pitch, ..Input::default() }
-            };
-            Some((input, std::mem::take(&mut lan.out)))
+                input = Input { yaw: input.yaw, pitch: input.pitch, ..Input::default() };
+            }
+            Some((input, out))
         });
         if let Some((input, out)) = frame {
             self.send(&ToServer::Act(input));

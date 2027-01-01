@@ -5,8 +5,10 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 ## Game modes
 
 - **Arena**: an .io-style free-for-all against 11 bots, which also fight each other, collect EXP and level up. There are 25 levels. Each one adds health, and every second level brings a new gun, from a Glock 17 to an M134 Minigun. Standing still makes shots more accurate, while running or jumping spreads them and makes the gun kick. Dying costs half of the EXP towards the next level, never a level. Your level is saved in the browser.
-- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Sides swap after five rounds, and the first team to six wins.
+- **5v5 bomb mode**: you and four bots against five others, on a map with two bomb sites. There are two maps: Depot, an open yard with containers, and Borgo, a small Italian town with alleys, a market, stairs and a house to fight through. Attackers plant the bomb and guard it for 35 seconds, defenders stop or defuse it. Kills and rounds earn money for guns, armor and a defuse kit, and guns have recoil. Everybody carries a pistol, a knife and, once bought, a bigger gun. Sides swap after five rounds, and the first team to six wins.
 - **20-second time loop**: clear each wave within 20 seconds. When time runs out it rewinds, and recordings of your earlier runs fight alongside you. Six waves, up to six loops each.
+
+In the arena and the bomb mode you always have a knife. It reaches two metres, takes down almost anyone with one stab in the back, and lets you run faster while you hold it.
 
 ## Controls
 
@@ -17,6 +19,7 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 | Shoot | Left click | Fire button, or automatic when aimed at a target |
 | Jump | Space | Jump button |
 | Reload | R | Reload button |
+| Change weapons (not in the time loop) | 1 to 3, mouse wheel, or Q for the last one | Arrows button |
 | Plant or defuse (bomb mode only) | Hold E | Hold the bomb button |
 | Buy before a round (bomb mode only) | 1 to 9, then Enter to start | Tap in the shop |
 | Rewind early (time loop only) | Q | Rewind button |
@@ -82,6 +85,7 @@ Then open the address that `http-server` prints.
 | `sim/src/io.rs` | Arena mode: map, bots, guns, EXP and levels |
 | `sim/src/raid.rs` | Bomb mode: maps, rounds, money, guns with recoil, and bots |
 | `sim/src/town.rs` | The Borgo map: walls, stairs, props and where bots go |
+| `sim/src/knife.rs` | The knife of the arena and the bomb mode |
 | `sim/src/nav.rs` | How bots find their way, over stairs and bridges too |
 | `sim/src/lib.rs`, `sim/src/level.rs` | Time-loop mode, plus the movement shared by all modes |
 | `sim/src/lan.rs` | What the LAN server and the players' pages or desktop apps send each other |

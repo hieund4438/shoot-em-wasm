@@ -1,8 +1,9 @@
 //! What a HUD has to show, worked out from the match.
 
 use sim::{
-    DT, io,
-    raid::{Bomb, HALF_TIME, Raid, SHOP, Stage, Why},
+    DT, Slot, io,
+    io::Io,
+    raid::{self, ARMS, Bomb, HALF_TIME, Raid, SHOP, Stage, Why},
 };
 
 /// The player, in any mode.
@@ -15,12 +16,42 @@ pub struct Me {
     pub armor: u32,
     /// `None` while reloading.
     pub ammo: Option<u32>,
+    /// What is carried in each [`Slot`]. Nothing in the time loop, which has only one gun.
+    pub arms: [Option<&'static str>; 3],
+    pub slot: Slot,
     pub aimed: bool,
     /// How far shots can stray, in tenths of a percent of the screen height.
     pub spread: u32,
 }
 
+const KNIFE: &str = ARMS[raid::KNIFE].gun.name;
+
 impl Me {
+    pub fn in_arena(io: &Io, tan_y: f32) -> Self {
+        let me = &io.who[0];
+        let max = io::max_hp(me.level);
+        Self {
+            hp: me.hp.max(0.0).ceil() as u32,
+            max_hp: Some(max as u32),
+            low: me.hp / max <= 0.3,
+            armor: 0,
+            ammo: (me.reload == 0).then_some(me.ammo),
+            arms: [Some(me.gun().name), None, Some(KNIFE)],
+            slot: if me.knife { Slot::Knife } else { Slot::Main },
+            aimed: io.aimed(0),
+            spread: on_screen(me.spread(), tan_y),
+        }
+    }
+
+    /// The large and the small text about the weapon in hand.
+    pub fn rounds(&self) -> (String, &'static str) {
+        match self.ammo {
+            _ if self.slot == Slot::Knife => (String::new(), KNIFE),
+            Some(n) => (n.to_string(), "rounds"),
+            None => ("–".into(), "reloading"),
+        }
+    }
+
     /// Whoever the player watches in the bomb mode.
     pub fn in_raid(r: &Raid, tan_y: f32) -> Self {
         let u = &r.units[r.watched()];
@@ -29,7 +60,12 @@ impl Me {
             max_hp: None,
             low: u.hp <= 30.0,
             armor: u.armor.ceil() as u32,
-            ammo: (u.reload == 0).then_some(u.ammo),
+            ammo: u.ammo().filter(|_| u.reload == 0),
+            arms: Slot::ALL.map(|s| match s {
+                Slot::Knife => Some(KNIFE),
+                _ => u.gun(s).map(|g| ARMS[g.arm].gun.name),
+            }),
+            slot: u.slot,
             aimed: r.stage != Stage::Buy && r.aimed(r.watched()),
             spread: on_screen(u.spread(), tan_y),
         }
@@ -111,6 +147,11 @@ pub fn round_end(r: &Raid, won: bool) -> String {
         _ => "Your team is down.",
     };
     if r.round == HALF_TIME { format!("{why} The teams swap sides.") } else { why.into() }
+}
+
+/// Shown after somebody got the player: what they used, by index in [`ARMS`].
+pub fn weapon(arm: usize) -> &'static str {
+    ARMS[arm].gun.name
 }
 
 /// What the player's gun sounds like, by index in `sim::io::GUNS`: noise pitch, thump pitch, thump
