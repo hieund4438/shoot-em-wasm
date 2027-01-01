@@ -265,15 +265,7 @@ fn arena_shot(app: App, bot: bool, vol: f32, pan: f32) {
 
 fn level_up(app: App, level: u32) {
     sound::chime(&[392.0, 523.0, 659.0, 784.0], 70, 0.22, 0.2);
-    let gun = io::GUNS[io::gun_at(level)].name;
-    let text = if level == io::MAX_LEVEL {
-        format!("{gun}. You reached the top level!")
-    } else if io::gun_at(level) != io::gun_at(level - 1) {
-        format!("New gun: {gun}")
-    } else {
-        format!("+8 health. {} at level {}", io::GUNS[io::gun_at(level + 1)].name, level + 1)
-    };
-    app.live.update_value(|l| l.banner(format!("Level {level}"), text, 2600.0));
+    app.live.update_value(|l| l.banner(format!("Level {level}"), status::level_up(level), 2600.0));
     js::vibrate(40);
     app.save_arena();
 }

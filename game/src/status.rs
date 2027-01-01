@@ -78,6 +78,53 @@ pub fn on_screen(angle: f32, tan_y: f32) -> u32 {
 }
 
 #[derive(Clone, PartialEq, Default)]
+pub struct ArenaView {
+    pub level: u32,
+    /// Percent of the way to the next level.
+    pub xp: f32,
+    pub gun: usize,
+    pub rank: usize,
+    pub kills: u32,
+    /// Fighter and level, best first: the best five, or the best four and the player.
+    pub board: Vec<(usize, u32)>,
+}
+
+/// Lines on the arena's leaderboard.
+pub const BOARD: usize = 5;
+
+impl ArenaView {
+    pub fn new(io: &Io) -> Self {
+        let me = &io.who[0];
+        let mut board: Vec<_> = (0..io.who.len()).collect();
+        board.sort_by(|&a, &b| io.who[b].score().total_cmp(&io.who[a].score()));
+        if !board[..BOARD].contains(&0) {
+            board[BOARD - 1] = 0;
+        }
+        board.truncate(BOARD);
+        Self {
+            level: me.level,
+            xp: if me.level == io::MAX_LEVEL { 100.0 } else { me.xp as f32 / io::need(me.level) as f32 * 100.0 },
+            gun: io::gun_at(me.level),
+            rank: io.rank(0),
+            kills: me.kills,
+            board: board.into_iter().map(|i| (i, io.who[i].level)).collect(),
+        }
+    }
+}
+
+/// What the player gets for reaching a level of the arena.
+pub fn level_up(level: u32) -> String {
+    let gun = |level| io::GUNS[io::gun_at(level)].name;
+    if level == io::MAX_LEVEL {
+        format!("{}. You reached the top level!", gun(level))
+    } else if io::gun_at(level) != io::gun_at(level - 1) {
+        format!("New gun: {}", gun(level))
+    } else {
+        format!("+8 health. {} at level {}", gun(level + 1), level + 1)
+    }
+}
+
+#[derive(Clone, PartialEq, Default)]
 pub struct RaidView {
     /// The player's team first, as in all pairs here.
     pub score: [u32; 2],

@@ -3,6 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
+use game::Mode;
 use server::Server;
 use sim::{
     Input, io,
@@ -12,7 +13,7 @@ use sim::{
 
 use crate::{
     net::{Link, News, address},
-    settings::Settings,
+    settings::{Progress, Settings},
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -47,6 +48,11 @@ fn remote() -> bool {
     game::with(|g| g.lan.is_some())
 }
 
+/// Whether the arena is on the screen, and not the bomb mode.
+pub fn arena() -> bool {
+    game::with(|g| g.mode == Mode::Arena)
+}
+
 impl Session {
     pub fn new() -> Self {
         new_match(0);
@@ -79,6 +85,12 @@ impl Session {
 
     pub fn solo(&mut self, map: usize) {
         new_match(map);
+        self.names = default_names();
+        self.open(Screen::Playing);
+    }
+
+    pub fn enter_arena(&mut self, Progress { level, xp }: Progress) {
+        game::start_arena(level, xp, seed());
         self.names = default_names();
         self.open(Screen::Playing);
     }
@@ -199,8 +211,12 @@ impl Session {
 
 /// A match against bots, which also is the background of the menu.
 fn new_match(map: usize) {
+    game::start_raid(map, seed());
+}
+
+fn seed() -> u32 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    game::start_raid(map, now.subsec_nanos() ^ now.as_secs() as u32);
+    now.subsec_nanos() ^ now.as_secs() as u32
 }
 
 /// The bot at a place in the server's numbering, which has the same name for everybody.
@@ -216,6 +232,26 @@ pub fn receive(mut session: ResMut<Session>, settings: Res<Settings>) {
     let news = session.link.as_ref().map(Link::news).unwrap_or_default();
     for n in news {
         session.hear(n, &settings.name);
+    }
+}
+
+/// Keep the progress in the arena: now and then while playing, and at once when something stops it.
+pub fn keep(
+    time: Res<Time<Real>>,
+    session: Res<Session>,
+    mut settings: ResMut<Settings>,
+    mut exits: MessageReader<AppExit>,
+    mut last: Local<f32>,
+) {
+    let soon = exits.read().count() > 0 || session.screen != Screen::Playing;
+    if !soon && time.elapsed_secs() - *last < 4.0 {
+        return;
+    }
+    *last = time.elapsed_secs();
+    let now = game::with(|g| (g.mode == Mode::Arena).then(|| Progress { level: g.io.who[0].level, xp: g.io.who[0].xp }));
+    if let Some(now) = now.filter(|now| *now != settings.arena) {
+        settings.arena = now;
+        settings.save();
     }
 }
 

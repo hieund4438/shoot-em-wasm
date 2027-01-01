@@ -2,7 +2,7 @@
 
 use game::{
     Mode, Tag,
-    status::{Me, RaidView},
+    status::{ArenaView, Me, RaidView},
 };
 use leptos::prelude::*;
 use sim::{
@@ -16,18 +16,6 @@ use crate::{
     js,
     state::{App, use_app},
 };
-
-#[derive(Clone, PartialEq, Default)]
-pub struct ArenaView {
-    pub level: u32,
-    /// Percent of the way to the next level.
-    pub xp: f32,
-    pub gun: usize,
-    pub rank: usize,
-    pub kills: u32,
-    /// Fighter and level, best first.
-    pub board: Vec<(usize, u32)>,
-}
 
 #[derive(Clone, PartialEq, Default)]
 pub struct LoopView {
@@ -83,24 +71,8 @@ impl Hud {
     }
 
     pub fn show_arena(&self, io: &io::Io, tan_y: f32) {
-        let me = &io.who[0];
         put(self.me, Me::in_arena(io, tan_y));
-        let mut board: Vec<_> = (0..io.who.len()).collect();
-        board.sort_by(|&a, &b| io.who[b].score().total_cmp(&io.who[a].score()));
-        // The best five, or the best four and the player.
-        let mine = board.iter().position(|&i| i == 0).unwrap_or(0);
-        if mine > 4 {
-            board[4] = 0;
-        }
-        board.truncate(5);
-        put(self.arena, ArenaView {
-            level: me.level,
-            xp: if me.level == io::MAX_LEVEL { 100.0 } else { me.xp as f32 / io::need(me.level) as f32 * 100.0 },
-            gun: io::gun_at(me.level),
-            rank: io.rank(0),
-            kills: me.kills,
-            board: board.into_iter().map(|i| (i, io.who[i].level)).collect(),
-        });
+        put(self.arena, ArenaView::new(io));
     }
 
     pub fn show_loop(&self, s: &Sim, aimed: bool) {

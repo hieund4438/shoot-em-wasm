@@ -1,11 +1,11 @@
 //! What happens in the match becomes sound, banners and flashes.
 
 use bevy::prelude::*;
-use game::{Heard, status};
-use sim::{Event, io};
+use game::{Heard, Mode, status};
+use sim::{DT, Event, io};
 
 use crate::{
-    session::Session,
+    session::{self, Session},
     sound::{Filter, Synth, Wave},
 };
 
@@ -78,8 +78,18 @@ impl Show {
     }
 }
 
-pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Session>, synth: Res<Synth>) {
+pub fn listen(
+    time: Res<Time>,
+    mut show: ResMut<Show>,
+    mut session: ResMut<Session>,
+    synth: Res<Synth>,
+    mut was_arena: Local<bool>,
+) {
     show.pass(time.delta_secs());
+    let arena = session::arena();
+    if arena != std::mem::replace(&mut *was_arena, arena) {
+        *show = Show::default();
+    }
     // Shotguns send one event per pellet, and ten fighters are loud: a few per frame is plenty.
     let (mut own_shots, mut other_shots) = (0, 0);
     for Heard { event, pan, dist } in game::with(|g| std::mem::take(&mut g.heard)) {
@@ -94,7 +104,10 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
             Event::Shot { ghost: false, .. } => {
                 own_shots += 1;
                 if own_shots == 1 {
-                    let (hiss, thump, len, vol) = status::VOICE[game::with(|g| g.raid.units[0].arm().model)];
+                    let (hiss, thump, len, vol) = status::VOICE[game::with(|g| match g.mode {
+                        Mode::Arena => io::gun_at(g.io.who[0].level),
+                        _ => g.raid.units[0].arm().model,
+                    })];
                     synth.noise(hiss, len as f32 + 0.03, vol, 0.0, Filter::Low);
                     synth.tone(thump, 50.0, len as f32, vol * 0.8, Wave::Saw, 0.0);
                 }
@@ -127,7 +140,8 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
             Event::Jump => synth.tone(180.0, 320.0, 0.1, 0.07, Wave::Sine, 0.0),
             Event::Died { .. } => synth.tone(300.0, 50.0, 0.8, 0.35, Wave::Saw, 0.0),
             Event::Frag { killer: 0, victim, xp } => {
-                show.note(format!("{} down: +${xp}", session.names[victim]), true);
+                let prize = if arena { format!("+{xp} EXP") } else { format!("+${xp}") };
+                show.note(format!("{} down: {prize}", session.names[victim]), true);
             }
             Event::Frag { victim: 0, .. } => {}
             Event::Frag { killer, victim, .. } => {
@@ -159,7 +173,16 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
                 }
             }
             Event::MatchOver => session.finish(game::with(|g| g.raid.score)),
-            // The other modes are not in the desktop app yet.
+            Event::LevelUp { level } => {
+                show.say(&format!("Level {level}"), status::level_up(level), 2.6);
+                synth.chime(&[392.0, 523.0, 659.0, 784.0], 0.07, 0.22, 0.2);
+            }
+            Event::Orb => synth.tone(900.0, 1500.0, 0.07, 0.1, Wave::Triangle, 0.0),
+            Event::Spawned => {
+                *show = Show { flash: Fade::new(0.4), ..default() };
+                synth.tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, 0.0);
+            }
+            // The time loop is not in the desktop app.
             _ => {}
         }
     }
@@ -167,9 +190,16 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
 
 /// The lines in the middle of the screen now.
 pub fn lines(show: &Show, session: &Session) -> (String, String) {
+    let back = game::with(|g| {
+        let dead = g.io.who[0].dead;
+        (g.mode == Mode::Arena && dead > 0).then(|| (g.io.killer, g.io.killed_with, (dead as f32 * DT).ceil()))
+    });
+    if let Some((killer, weapon, secs)) = back {
+        return (format!("{} got you", session.names[killer]), format!("{weapon}. Back in {secs} s"));
+    }
     let down = game::with(|g| {
         let r = &g.raid;
-        let out = r.stage == sim::raid::Stage::Live && !r.units[0].alive();
+        let out = g.mode == Mode::Raid && r.stage == sim::raid::Stage::Live && !r.units[0].alive();
         out.then(|| (r.units[0].killer.map(|(k, arm)| (k, status::weapon(arm))), r.watched()))
     });
     let Some((killer, watched)) = down else {
