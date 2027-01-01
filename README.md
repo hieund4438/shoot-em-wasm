@@ -19,3 +19,7 @@ FPS chạy trên trình duyệt, viết bằng Rust + Bevy 0.20, build ra WebAss
     cargo test --release -p sim -- --nocapture
 
 Hai test cho bot tự chơi và in kết quả, dùng để chỉnh độ khó: số vòng cần cho mỗi đợt, và thời gian lên cấp 5/10/15/20/25.
+
+## Giấy phép
+
+[MIT](LICENSE)
