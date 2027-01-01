@@ -27,7 +27,7 @@ features = [
   "AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioDestinationNode", "AudioNode",
   "AudioParam", "BiquadFilterNode", "BiquadFilterType", "CanvasRenderingContext2d",
   "DeviceOrientationEvent", "Document", "DomRect", "DynamicsCompressorNode", "Element", "Event", "EventTarget",
-  "GainNode", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent",
-  "MediaQueryList", "MouseEvent", "Navigator", "OscillatorNode", "OscillatorType", "Performance",
-  "PointerEvent", "Screen", "ScreenOrientation", "StereoPannerNode", "Storage", "Window",
+  "BinaryType", "GainNode", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent",
+  "Location", "MediaQueryList", "MouseEvent", "Navigator", "OscillatorNode", "OscillatorType", "Performance",
+  "PointerEvent", "Screen", "ScreenOrientation", "StereoPannerNode", "Storage", "WebSocket", "Window",
 ]

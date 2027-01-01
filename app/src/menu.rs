@@ -4,6 +4,7 @@ use leptos::prelude::*;
 use sim::{MAX_LOOPS, Sim, raid::{GOAL, MAPS}};
 
 use crate::{
+    lan::LanPanel,
     state::{Menu, use_app},
     store::{self, Saved},
 };
@@ -19,6 +20,7 @@ pub fn MenuView() -> impl IntoView {
     };
     let title = move || match app.menu.get() {
         Menu::Start => "Shoot 'em WASM",
+        Menu::Paused if app.lan.on.get() => "Match menu",
         Menu::Paused => "Paused",
         Menu::OutOfLoops => "Out of loops",
         Menu::Won(_) => "Out of the time loop",
@@ -26,12 +28,14 @@ pub fn MenuView() -> impl IntoView {
         Menu::MatchOver(_) => "Match lost",
     };
     let lead = move || match app.menu.get() {
+        Menu::Start if app.lan.here => "5v5 bomb mode over your local network. Everybody who opens this page can join.".into(),
         Menu::Start => "Twelve fighters, and everyone is an enemy. Take them down and collect EXP to climb 25 levels, from a Glock to a minigun.".into(),
         Menu::Paused if arena() => {
             app.running.track();
             let (level, kills) = game::with(|g| (g.io.who[0].level, g.io.who[0].kills));
             format!("You are level {level} with {kills} kills. Your level and EXP are saved on this device.")
         }
+        Menu::Paused if app.lan.on.get() => "The match goes on while this menu is open.".into(),
         Menu::Paused => "The clock is stopped.".into(),
         Menu::OutOfLoops => format!(
             "Wave {} still has enemies after {MAX_LOOPS} loops. Split the work: let each recording take one corner.",
@@ -52,6 +56,7 @@ pub fn MenuView() -> impl IntoView {
             Some(s) => format!("Continue at level {}", s.level),
             None => "Enter the arena".into(),
         },
+        Menu::Paused if app.lan.on.get() => "Back to the match".into(),
         Menu::Paused => "Resume".into(),
         Menu::OutOfLoops => "Retry this wave".into(),
         Menu::Won(_) => "Play again from wave 1".into(),
@@ -123,6 +128,10 @@ pub fn MenuView() -> impl IntoView {
             <div id="card">
                 <h1 id="title">{title}</h1>
                 <p id="lead">{lead}</p>
+                {app.lan.here.then(|| view! {
+                    <LanPanel/>
+                    <h2 class:off=move || app.menu.get() != Menu::Start>"Or play alone"</h2>
+                })}
                 <button class="go" id="go" on:click=move |_| app.go()>{go}</button>
                 <div class="row" class:off=nothing_to_forget>
                     <button id="fresh" on:click=fresh>

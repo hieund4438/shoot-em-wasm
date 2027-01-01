@@ -5,4 +5,6 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
-glam = "0.33"
+glam = { version = "0.33", features = ["serde"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { version = "1", features = ["derive"] }

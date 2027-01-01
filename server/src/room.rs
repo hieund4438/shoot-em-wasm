@@ -1,0 +1,393 @@
+//! The one match that a server hosts, and the people in it. Nothing here knows about sockets.
+
+use sim::{
+    Event, HZ, Input, Vec2,
+    lan::{Lobby, NAME, Snapshot, ToPage, ToServer, pack},
+    raid::{Raid, SHOP, Stage, TEAM, UNITS, team},
+};
+use tokio::sync::mpsc::Sender;
+
+/// Ticks without input after which a player stands still, for example because the tab is hidden.
+const SILENCE: u32 = HZ / 2;
+
+pub type Id = u64;
+
+struct Person {
+    id: Id,
+    name: String,
+    place: Option<usize>,
+    out: Sender<Vec<u8>>,
+    input: Input,
+    /// Ticks since the last input.
+    silent: u32,
+    ready: bool,
+    /// The lobby changed and this person has not been told yet.
+    stale: bool,
+    /// Events that did not get through yet.
+    events: Vec<Event>,
+    face: Option<f32>,
+}
+
+impl Person {
+    /// What to do in the next tick. Jump and reload count once.
+    fn take_input(&mut self) -> Input {
+        self.silent += 1;
+        if self.silent > SILENCE {
+            self.input = Input { yaw: self.input.yaw, pitch: self.input.pitch, ..Input::default() };
+        }
+        let now = self.input;
+        (self.input.jump, self.input.reload) = (false, false);
+        now
+    }
+
+    fn set_input(&mut self, new: Input) {
+        let sound = |x: f32| if x.is_finite() { x } else { 0.0 };
+        self.input = Input {
+            mv: Vec2::new(sound(new.mv.x), sound(new.mv.y)).clamp_length_max(1.0),
+            yaw: sim::wrap(sound(new.yaw)),
+            pitch: sound(new.pitch),
+            jump: new.jump || self.input.jump,
+            reload: new.reload || self.input.reload,
+            ..new
+        };
+        self.silent = 0;
+    }
+
+    /// Put into the match, or into the next round of it.
+    fn enter(&mut self, yaw: f32) {
+        self.events = vec![Event::RoundStart];
+        self.face = Some(yaw);
+        self.input = Input { yaw, ..Input::default() };
+    }
+}
+
+#[derive(Default)]
+pub struct Room {
+    people: Vec<Person>,
+    raid: Option<Raid>,
+}
+
+impl Room {
+    pub fn connect(&mut self, id: Id, out: Sender<Vec<u8>>) {
+        self.people.push(Person {
+            id,
+            name: format!("Player {id}"),
+            place: None,
+            out,
+            input: Input::default(),
+            silent: 0,
+            ready: false,
+            stale: true,
+            events: vec![],
+            face: None,
+        });
+    }
+
+    pub fn disconnect(&mut self, id: Id) {
+        self.leave(id);
+        self.people.retain(|p| p.id != id);
+    }
+
+    pub fn hear(&mut self, id: Id, message: ToServer) {
+        let Some(k) = self.people.iter().position(|p| p.id == id) else { return };
+        let place = self.people[k].place;
+        match message {
+            ToServer::Name(name) => {
+                let name: String = name.chars().filter(|c| !c.is_control()).take(NAME).collect();
+                if !name.trim().is_empty() {
+                    self.people[k].name = name.trim().into();
+                    self.tell_lobby();
+                }
+            }
+            ToServer::Join(side) => self.join(k, side),
+            ToServer::Leave => self.leave(id),
+            ToServer::Start => {
+                if place.is_some() && !self.playing() {
+                    self.start(std::collections::hash_map::RandomState::new());
+                }
+            }
+            ToServer::Act(input) => self.people[k].set_input(input),
+            ToServer::Buy(entry) => {
+                if let (Some(raid), Some(i), Some(item)) = (&mut self.raid, place, SHOP.get(entry)) {
+                    raid.buy(i, *item);
+                }
+            }
+            ToServer::Ready => {
+                self.people[k].ready = place.is_some() && self.raid.as_ref().is_some_and(|r| r.stage == Stage::Buy);
+            }
+        }
+    }
+
+    fn playing(&self) -> bool {
+        self.raid.as_ref().is_some_and(|r| r.stage != Stage::Done)
+    }
+
+    fn join(&mut self, k: usize, side: usize) {
+        let old = self.people[k].place;
+        if side > 1 || old.is_some_and(|i| team(i) == side) {
+            return;
+        }
+        let taken = |i: &usize| self.people.iter().any(|p| p.place == Some(*i));
+        let Some(place) = (side * TEAM..(side + 1) * TEAM).find(|i| !taken(i)) else { return };
+        let me = &mut self.people[k];
+        (me.place, me.ready) = (Some(place), false);
+        if let Some(raid) = &mut self.raid {
+            if let Some(old) = old {
+                raid.humans[old] = false;
+            }
+            raid.humans[place] = true;
+            me.enter(raid.units[place].yaw);
+        }
+        self.tell_lobby();
+    }
+
+    fn leave(&mut self, id: Id) {
+        let Some(me) = self.people.iter_mut().find(|p| p.id == id) else { return };
+        let Some(place) = me.place.take() else { return };
+        me.ready = false;
+        if let Some(raid) = &mut self.raid {
+            raid.humans[place] = false;
+        }
+        if self.people.iter().all(|p| p.place.is_none()) {
+            self.raid = None;
+        }
+        self.tell_lobby();
+    }
+
+    fn start(&mut self, random: impl std::hash::BuildHasher) {
+        let mut humans = [false; UNITS];
+        for i in self.people.iter().filter_map(|p| p.place) {
+            humans[i] = true;
+        }
+        let mut raid = Raid::with_humans(0, random.hash_one(0) as u32, humans);
+        raid.events.clear();
+        for p in &mut self.people {
+            p.ready = false;
+            if let Some(i) = p.place {
+                p.enter(raid.units[i].yaw);
+            }
+        }
+        self.raid = Some(raid);
+        self.tell_lobby();
+    }
+
+    fn tell_lobby(&mut self) {
+        self.people.iter_mut().for_each(|p| p.stale = true);
+    }
+
+    fn lobby_for(&self, you: Option<usize>) -> Lobby {
+        let mut places = [const { None }; UNITS];
+        for p in &self.people {
+            if let Some(i) = p.place {
+                places[i] = Some(p.name.clone());
+            }
+        }
+        Lobby { places, you, playing: self.playing() }
+    }
+
+    /// Move the match on by a tick and tell everybody what changed.
+    pub fn step(&mut self) {
+        let was_playing = self.playing();
+        if let Some(raid) = self.raid.as_mut().filter(|_| was_playing) {
+            let mut inputs = [Input::default(); UNITS];
+            for p in &mut self.people {
+                if let Some(i) = p.place {
+                    inputs[i] = p.take_input();
+                }
+            }
+            let seated = || self.people.iter().filter(|p| p.place.is_some());
+            let ready = (seated().filter(|p| p.ready).count() as u32, seated().count() as u32);
+            if raid.stage == Stage::Buy && ready.0 == ready.1 {
+                raid.ready();
+            }
+            let round = raid.round;
+            raid.step_all(&inputs);
+            for p in &mut self.people {
+                let Some(i) = p.place else { continue };
+                p.ready &= raid.stage == Stage::Buy;
+                if raid.round != round {
+                    p.enter(raid.units[i].yaw);
+                } else {
+                    p.events.extend(raid.events_for(i));
+                }
+                // Somebody whose connection is stuck gets the events later, with a newer picture.
+                if let Ok(slot) = p.out.try_reserve() {
+                    let (events, face) = (std::mem::take(&mut p.events), p.face.take());
+                    let snapshot = Snapshot { events, face, ready, ..raid.seen_by(i) };
+                    slot.send(pack(&ToPage::Snapshot(Box::new(snapshot))));
+                } else if p.events.len() > 500 {
+                    p.events.drain(..250);
+                }
+            }
+            raid.events.clear();
+        }
+        if was_playing != self.playing() {
+            self.tell_lobby();
+        }
+        for k in 0..self.people.len() {
+            let p = &self.people[k];
+            if p.stale && let Ok(slot) = p.out.clone().try_reserve_owned() {
+                slot.send(pack(&ToPage::Lobby(self.lobby_for(p.place))));
+                self.people[k].stale = false;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::lan::{Mirror, unpack};
+    use tokio::sync::mpsc::{Receiver, channel};
+
+    /// A page without a screen.
+    struct Page {
+        id: Id,
+        net: Receiver<Vec<u8>>,
+        lobby: Lobby,
+        raid: Raid,
+        mirror: Mirror,
+        faced: u32,
+        heard: Vec<Event>,
+    }
+
+    impl Page {
+        fn open(room: &mut Room, id: Id) -> Self {
+            let (out, net) = channel(64);
+            room.connect(id, out);
+            let mut raid = Raid::new(0, 1);
+            raid.events.clear();
+            Page { id, net, lobby: Lobby::default(), raid, mirror: Mirror::default(), faced: 0, heard: vec![] }
+        }
+
+        fn read(&mut self) {
+            while let Ok(bytes) = self.net.try_recv() {
+                match unpack(&bytes).unwrap() {
+                    ToPage::Lobby(l) => self.lobby = l,
+                    ToPage::Snapshot(s) => {
+                        self.mirror.push(*s);
+                        self.faced += self.mirror.tick(&mut self.raid).is_some() as u32;
+                        self.heard.extend(self.raid.events.drain(..).map(|(_, e)| e));
+                    }
+                }
+            }
+        }
+    }
+
+    fn two_players() -> (Room, Page, Page) {
+        let mut room = Room::default();
+        let (mut a, mut b) = (Page::open(&mut room, 1), Page::open(&mut room, 2));
+        room.hear(1, ToServer::Name("  Ann\n ".into()));
+        room.hear(1, ToServer::Join(0));
+        room.hear(2, ToServer::Join(1));
+        room.step();
+        a.read();
+        b.read();
+        assert_eq!(a.lobby.places[0].as_deref(), Some("Ann"));
+        assert_eq!(a.lobby.places[TEAM].as_deref(), Some("Player 2"));
+        assert_eq!((a.lobby.you, b.lobby.you, a.lobby.playing), (Some(0), Some(TEAM), false));
+        room.hear(2, ToServer::Start);
+        room.step();
+        a.read();
+        b.read();
+        assert!(a.lobby.playing && b.lobby.playing);
+        assert_eq!((a.faced, b.faced), (1, 1));
+        assert!(a.raid.attacking(0) && !b.raid.attacking(0));
+        (room, a, b)
+    }
+
+    #[test]
+    fn the_round_starts_once_everybody_is_ready() {
+        let (mut room, mut a, _b) = two_players();
+        room.hear(1, ToServer::Buy(0));
+        room.hear(1, ToServer::Buy(99));
+        room.hear(1, ToServer::Ready);
+        room.step();
+        a.read();
+        assert_eq!((a.raid.units[0].arm, a.raid.stage, a.mirror.ready), (1, Stage::Buy, (1, 2)));
+        room.hear(2, ToServer::Ready);
+        room.step();
+        room.step();
+        a.read();
+        assert_eq!(a.raid.stage, Stage::Live);
+    }
+
+    #[test]
+    fn both_see_each_other_move_and_bad_numbers_do_no_harm() {
+        let (mut room, mut a, mut b) = two_players();
+        room.hear(1, ToServer::Ready);
+        room.hear(2, ToServer::Ready);
+        room.step();
+        room.step();
+        a.read();
+        let start = a.raid.units[0].pos;
+        for _ in 0..30 {
+            let mv = Vec2::new(0.0, 1e9);
+            room.hear(1, ToServer::Act(Input { mv, ..Input::default() }));
+            room.hear(2, ToServer::Act(Input { mv: Vec2::NAN, yaw: f32::INFINITY, pitch: f32::NAN, ..Input::default() }));
+            room.step();
+        }
+        a.read();
+        b.read();
+        let moved = start.distance(a.raid.units[0].pos);
+        assert!((1.0..3.5).contains(&moved), "{moved}");
+        assert_eq!(a.raid.units[0].pos, b.raid.units[TEAM].pos);
+        assert!(a.raid.units.iter().all(|u| u.pos.is_finite() && u.yaw.is_finite()));
+        // Silence lets go of the keys.
+        for _ in 0..HZ * 2 {
+            room.step();
+        }
+        a.read();
+        assert!(a.raid.units[0].vel.length() < 0.5);
+    }
+
+    #[test]
+    fn bots_fill_in_and_an_empty_room_ends_the_match() {
+        let (mut room, mut a, _b) = two_players();
+        room.disconnect(2);
+        room.step();
+        a.read();
+        assert_eq!(a.lobby.places.iter().flatten().count(), 1);
+        assert_eq!(a.mirror.ready.1, 1);
+        // Change sides during the match, which the bots keep playing.
+        room.hear(1, ToServer::Join(1));
+        room.step();
+        a.read();
+        assert_eq!((a.lobby.you, a.faced), (Some(TEAM), 2));
+        assert!(!a.raid.attacking(0));
+        room.hear(1, ToServer::Leave);
+        room.step();
+        a.read();
+        assert!(!a.lobby.playing && a.lobby.you.is_none());
+    }
+
+    /// A whole match in which nobody presses anything, with a connection that hangs for a while.
+    #[test]
+    fn a_match_ends_and_another_can_start() {
+        let (mut room, mut a, mut b) = two_players();
+        let mut ticks = 0;
+        while a.lobby.playing {
+            room.step();
+            a.read();
+            if ticks % 2000 > 300 {
+                b.read();
+            }
+            ticks += 1;
+            assert!(ticks < HZ * 60 * 60);
+        }
+        b.read();
+        for p in [&a, &b] {
+            let rounds = p.raid.score[0] + p.raid.score[1];
+            let count = |f: fn(&Event) -> bool| p.heard.iter().filter(|e| f(e)).count() as u32;
+            assert_eq!(count(|e| matches!(e, Event::MatchOver)), 1);
+            assert_eq!(count(|e| matches!(e, Event::RoundStart)), rounds);
+            assert_eq!(p.faced, rounds);
+        }
+        assert_eq!(a.raid.score[0], b.raid.score[1]);
+        room.hear(a.id, ToServer::Start);
+        room.step();
+        a.read();
+        assert!(a.lobby.playing);
+        assert_eq!((a.raid.round, a.raid.score), (1, [0, 0]));
+    }
+}

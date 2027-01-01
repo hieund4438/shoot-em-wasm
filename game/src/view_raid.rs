@@ -14,7 +14,8 @@ pub struct BombView;
 #[derive(Component)]
 pub struct Lamp;
 
-const LETTERS: [[&str; 5]; 2] = [[" # ", "# #", "###", "# #", "# #"], ["## ", "# #", "## ", "# #", "## "]];
+/// The names of the sites, as pixels.
+pub const LETTERS: [[&str; 5]; 2] = [[" # ", "# #", "###", "# #", "# #"], ["## ", "# #", "## ", "# #", "## "]];
 
 /// Marks the two sites of a map on its floor.
 pub fn paint_sites(cmd: &mut Commands, kit: &Kit, root: Entity, sites: &[Vec3; 2]) {

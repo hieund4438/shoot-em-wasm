@@ -2,7 +2,7 @@
 
 use crate::{ARENA, HZ, Solid, Vec3};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     /// Flying gunner.
     Drone,

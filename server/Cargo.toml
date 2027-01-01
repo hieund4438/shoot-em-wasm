@@ -1,0 +1,22 @@
+[package]
+name = "server"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shoot-em-lan"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+if-addrs = "0.15"
+sim = { path = "../sim" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[build-dependencies]
+flate2 = "1"

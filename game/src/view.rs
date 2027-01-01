@@ -99,48 +99,40 @@ struct Fx {
     size: Vec3,
 }
 
-pub fn run(low: bool) {
-    App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        canvas: Some("#game".into()),
-                        fit_canvas_to_parent: true,
-                        prevent_default_event_handling: false,
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(LogPlugin { level: bevy::log::Level::WARN, ..default() }),
+pub fn app(window: Window, low: bool) -> App {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: Some(window), ..default() })
+            .set(LogPlugin { level: bevy::log::Level::WARN, ..default() }),
+    )
+    .insert_resource(WinitSettings {
+        focused_mode: UpdateMode::Continuous,
+        unfocused_mode: UpdateMode::Continuous,
+    })
+    .insert_resource(ClearColor(SKY))
+    .insert_resource(DirectionalLightShadowMap { size: 2048 })
+    .insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.95, 0.84, 0.95),
+        brightness: 1500.0,
+        ..default()
+    })
+    .insert_resource(Low(low))
+    .init_resource::<Clock>()
+    .add_systems(Startup, setup)
+    .add_systems(
+        Update,
+        (
+            advance,
+            (camera, gun, sky, roots, fx, spin),
+            (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
+            (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
+            view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
+            view_raid::bomb.run_if(|| with(|g| g.mode == Mode::Raid)),
         )
-        .insert_resource(WinitSettings {
-            focused_mode: UpdateMode::Continuous,
-            unfocused_mode: UpdateMode::Continuous,
-        })
-        .insert_resource(ClearColor(SKY))
-        .insert_resource(DirectionalLightShadowMap { size: 2048 })
-        .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.95, 0.84, 0.95),
-            brightness: 1500.0,
-            ..default()
-        })
-        .insert_resource(Low(low))
-        .init_resource::<Clock>()
-        .add_systems(Startup, setup)
-        .add_systems(
-            Update,
-            (
-                advance,
-                (camera, gun, sky, roots, fx, spin),
-                (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
-                (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
-                view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
-                view_raid::bomb.run_if(|| with(|g| g.mode == Mode::Raid)),
-            )
-                .chain(),
-        )
-        .run();
+            .chain(),
+    );
+    app
 }
 
 fn setup(
@@ -431,7 +423,8 @@ pub fn texture(side: usize, paint: fn(usize, usize) -> u8) -> Image {
 /// Runs the simulation and turns its events into tracers, sparks and page events.
 fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<Clock>) {
     let events = with(|g| {
-        if g.paused {
+        // A match on a LAN server goes on behind the menu.
+        if g.paused && g.lan.is_none() {
             clock.prev = g.sim.player.pos;
             clock.acc = 0.0;
             return vec![];
@@ -449,7 +442,11 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
         let events = match g.mode {
             Mode::Loop => std::mem::take(&mut g.sim.events),
             Mode::Arena => std::mem::take(&mut g.io.events),
-            Mode::Raid => std::mem::take(&mut g.raid.events),
+            Mode::Raid => {
+                let events = g.raid.events_for(0);
+                g.raid.events.clear();
+                events
+            }
         };
         for e in &events {
             g.hear(e);

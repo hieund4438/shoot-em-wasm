@@ -136,11 +136,11 @@ pub fn listen(app: App) {
         }
         if app.mode.get_untracked() == Mode::Raid {
             let digit = key.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok());
-            if let Some(item) = digit.and_then(|d| SHOP.get(d.wrapping_sub(1))) {
-                game::with(|g| g.raid.buy(0, *item));
+            if let Some(entry) = digit.map(|d| d.wrapping_sub(1)).filter(|e| *e < SHOP.len()) {
+                game::buy(entry);
             }
             if key == "Enter" {
-                game::with(|g| g.raid.ready());
+                game::ready();
             }
         }
         c.update_value(|c| {

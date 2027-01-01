@@ -165,3 +165,12 @@ pub fn raid_visit(x: f32, y: f32, z: f32, yaw: f32, pitch: f32) {
         (u.prev, u.yaw, u.pitch) = (u.pos, yaw, pitch);
     });
 }
+
+/// Place and facing of everybody in the bomb mode as `[x, z, yaw]`, then the tick.
+#[wasm_bindgen]
+pub fn raid_places() -> Vec<f32> {
+    with(|g| {
+        let places = g.raid.units.iter().flat_map(|u| [u.pos.x, u.pos.z, u.yaw]);
+        places.chain([g.raid.tick as f32]).collect()
+    })
+}
