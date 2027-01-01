@@ -22,6 +22,10 @@ A first-person shooter that runs in the browser, written in Rust with [Bevy](htt
 | Rewind early (time loop only) | Q | Rewind button |
 | Pause | Esc or P | Pause button |
 
+## Download and play
+
+Get `shoot-em-wasm.html` from the [latest release](https://github.com/hieund4438/shoot-em-wasm/releases/latest) and open it in a desktop browser with WebGL2, such as Chrome, Edge or Firefox. It is the whole game in one file, with nothing to install, and it also works offline.
+
 ## Build and run
 
 You need Rust and Node.js, and Bash to run the build script.
@@ -37,6 +41,7 @@ Then open the address that `http-server` prints.
 
 - The first release build takes several minutes. `FAST=1 ./build.sh` makes later rebuilds quicker, at the cost of a larger file.
 - If `wasm-opt` from [Binaryen](https://github.com/WebAssembly/binaryen) is on your `PATH`, release builds use it to shrink the file. This step is slow.
+- `node package.mjs` packs `dist/` into the single file that releases offer.
 - Tilt aiming needs a secure page (HTTPS or localhost).
 
 ## Project layout
