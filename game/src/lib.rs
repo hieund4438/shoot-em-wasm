@@ -13,10 +13,10 @@ mod view_town;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use sim::{
-    Event, Input, Phase, Sim, Vec3, io,
+    Event, Input, Phase, Sim, Slot, Swap, Vec3, io,
     io::Io,
     lan::{Mirror, Snapshot, ToServer},
-    raid::{self, Raid, SHOP},
+    raid::{self, Raid, SHOP, Stage},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -69,9 +69,10 @@ pub struct Shared {
     pub lens: Lens,
     pub input: Input,
     pub paused: bool,
-    /// Jump and reload stay pressed until a tick has seen them.
+    /// Jump, reload and a change of weapons stay pressed until a tick has seen them.
     pub jump: bool,
     pub reload: bool,
+    pub swap: Option<Swap>,
     /// What happened since the page last asked.
     pub heard: Vec<Heard>,
     /// Set while the match in `raid` runs on a LAN server.
@@ -97,6 +98,7 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
         paused: true,
         jump: false,
         reload: false,
+        swap: None,
         heard: vec![],
         lan: None,
     })
@@ -177,6 +179,17 @@ pub fn buy(entry: usize) {
     });
 }
 
+/// The number key `n`, from 1: buys while the shop is open, and takes a weapon in hand otherwise.
+pub fn digit(n: usize) {
+    if with(|g| g.mode == Mode::Raid && g.raid.stage == Stage::Buy) {
+        if (1..=SHOP.len()).contains(&n) {
+            buy(n - 1);
+        }
+    } else if let Some(&slot) = Slot::ALL.get(n.wrapping_sub(1)) {
+        with(|g| g.swap = Some(Swap::To(slot)));
+    }
+}
+
 /// Done shopping.
 pub fn ready() {
     with(|g| match &mut g.lan {
@@ -228,9 +241,14 @@ impl Lens {
 }
 
 impl Shared {
+    /// What the player does now, and what they asked for since the last time.
+    pub fn take_input(&mut self) -> Input {
+        use std::mem::take;
+        Input { jump: take(&mut self.jump), reload: take(&mut self.reload), swap: self.swap.take(), ..self.input }
+    }
+
     pub fn tick(&mut self) {
-        let input = Input { jump: self.jump, reload: self.reload, ..self.input };
-        (self.jump, self.reload) = (false, false);
+        let input = self.take_input();
         if self.mode == Mode::Arena {
             let was_dead = !self.io.who[0].alive();
             self.io.step(&input);
@@ -241,7 +259,7 @@ impl Shared {
         }
         if let Some(lan) = &mut self.lan {
             // The server applies the input, so keep the presses for the page to send.
-            (self.jump, self.reload) = (input.jump, input.reload);
+            (self.jump, self.reload, self.swap) = (input.jump, input.reload, input.swap);
             if let Some(yaw) = lan.mirror.tick(&mut self.raid) {
                 (self.input.yaw, self.input.pitch) = (yaw, 0.0);
             }
@@ -285,7 +303,8 @@ impl Shared {
         };
         let at = match e {
             Event::Shot { from, .. } | Event::Hurt { from } => *from,
-            Event::Hit { at, .. }
+            Event::Slash { at, .. }
+            | Event::Hit { at, .. }
             | Event::Blocked { at, .. }
             | Event::Kill { at, .. }
             | Event::EnemyShot { at }

@@ -1,11 +1,13 @@
-//! Gun models put together from boxes. Origin at the top of the grip, muzzle towards -z, metres.
+//! Gun models, and the knife, put together from boxes. Origin at the top of the grip, muzzle towards -z, metres.
 
 use bevy::{light::NotShadowCaster, prelude::*};
 
+use sim::knife;
+
 use crate::view::Kit;
 
-/// Model index of the rifle in the 20-second mode, after the arena guns.
-pub const LOOP_GUN: usize = 13;
+/// Model index of the rifle in the 20-second mode, after the arena guns and the knife.
+pub const LOOP_GUN: usize = knife::MODEL + 1;
 
 #[derive(Clone, Copy)]
 enum C {
@@ -16,6 +18,7 @@ enum C {
     Olive,
     Teal,
     Gold,
+    Blade,
 }
 use C::*;
 
@@ -148,6 +151,13 @@ const MINIGUN: &[Part] = &[
     (0., 0.12, 0.0, 0.030, 0.030, 0.20, 0., Dark),
     (0.09, -0.06, 0.0, 0.09, 0.12, 0.15, 0., Olive),
 ];
+const KNIFE: &[Part] = &[
+    (0., 0.0, 0.03, 0.026, 0.036, 0.13, 0., Dark),
+    (0., 0.0, 0.10, 0.030, 0.042, 0.018, 0., Metal),
+    (0., 0.0, -0.045, 0.034, 0.070, 0.016, 0., Metal),
+    (0., 0.004, -0.145, 0.008, 0.036, 0.19, 0., Blade),
+    (0., 0.010, -0.255, 0.007, 0.022, 0.05, 0.25, Blade),
+];
 const LOOP: &[Part] = &[
     (0., 0.0, 0.0, 0.075, 0.10, 0.42, 0., Tan),
     (0., 0.055, -0.04, 0.05, 0.025, 0.40, 0., Dark),
@@ -157,8 +167,8 @@ const LOOP: &[Part] = &[
     (0.0395, 0.01, 0.0, 0.004, 0.025, 0.30, 0., Teal),
     (-0.0395, 0.01, 0.0, 0.004, 0.025, 0.30, 0., Teal),
 ];
-const MODELS: [&[Part]; 14] = [
-    GLOCK, DEAGLE, UZI, MP5, REMINGTON, AK47, M4A1, P90, AA12, SCAR, HK416, M249, MINIGUN, LOOP,
+const MODELS: [&[Part]; LOOP_GUN + 1] = [
+    GLOCK, DEAGLE, UZI, MP5, REMINGTON, AK47, M4A1, P90, AA12, SCAR, HK416, M249, MINIGUN, KNIFE, LOOP,
 ];
 
 /// Where the barrel ends.
@@ -177,6 +187,7 @@ pub fn build(cmd: &mut Commands, kit: &Kit, parent: Entity, model: usize, shadow
             Olive => &kit.olive,
             Teal => &kit.teal,
             Gold => &kit.weak,
+            Blade => &kit.blade,
         };
         let mut e = cmd.spawn((
             ChildOf(parent),

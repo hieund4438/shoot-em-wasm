@@ -106,7 +106,7 @@ pub fn blips() -> Vec<f32> {
 }
 
 /// The bomb mode: stage, round, both scores, both teams left, bomb state (0 carried to 4 exploded),
-/// whether the player attacks, its health, money and gun, the watched fighter and recoil upwards.
+/// whether the player attacks, its health, money and weapon in hand, the watched fighter and recoil upwards.
 #[wasm_bindgen]
 pub fn raid_state() -> Vec<f32> {
     use sim::raid::Bomb;
@@ -120,7 +120,7 @@ pub fn raid_state() -> Vec<f32> {
             Bomb::Exploded(_) => 4,
         };
         [r.stage as u32, r.round, r.score[0], r.score[1], r.alive(0) as u32, r.alive(1) as u32, bomb,
-            r.attacking(0) as u32, u.hp as u32, u.money, u.arm as u32, r.watched() as u32]
+            r.attacking(0) as u32, u.hp as u32, u.money, u.held() as u32, r.watched() as u32]
         .into_iter()
         .map(|n| n as f32)
         .chain([u.recoil.y])
@@ -173,4 +173,16 @@ pub fn raid_places() -> Vec<f32> {
         let places = g.raid.units.iter().flat_map(|u| [u.pos.x, u.pos.z, u.yaw]);
         places.chain([g.raid.tick as f32]).collect()
     })
+}
+
+/// Puts an opponent in front of the player, this many metres away and with its back turned.
+#[wasm_bindgen]
+pub fn raid_foe(ahead: f32) {
+    use sim::raid::TEAM;
+    with(|g| {
+        let yaw = g.input.yaw;
+        let pos = g.raid.units[0].pos + sim::dir(yaw, 0.0) * ahead;
+        let u = &mut g.raid.units[TEAM];
+        (u.pos, u.prev, u.yaw) = (pos, pos, yaw);
+    });
 }

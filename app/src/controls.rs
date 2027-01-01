@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use game::Mode;
 use leptos::prelude::*;
-use sim::{Input, Vec2, raid::SHOP};
+use sim::{Input, Swap, Vec2};
 use web_sys::{Element, KeyboardEvent, PointerEvent};
 
 use crate::{
@@ -17,6 +17,8 @@ const MOUSE: f64 = 0.0022;
 const SWIPE: f64 = 0.0062;
 /// How far the stick moves, in pixels.
 const REACH: f64 = 52.0;
+/// Milliseconds between two changes of weapons with the wheel. One flick sends many events.
+const FLICK: f64 = 140.0;
 
 /// The finger on the left half of the screen.
 #[derive(Clone, Copy, PartialEq)]
@@ -41,6 +43,9 @@ pub struct Controls {
     held: HashSet<String>,
     jump: bool,
     reload: bool,
+    swap: Option<Swap>,
+    /// When the wheel last changed weapons.
+    flicked: f64,
     mouse_fire: bool,
     fire_button: bool,
     /// The on-screen button for planting and defusing.
@@ -98,10 +103,12 @@ impl Controls {
             ..Input::default()
         };
         let (jump, reload) = (std::mem::take(&mut self.jump), std::mem::take(&mut self.reload));
+        let swap = self.swap.take();
         game::with(|g| {
             g.input = input;
             g.jump |= jump;
             g.reload |= reload;
+            g.swap = swap.or(g.swap);
         });
     }
 }
@@ -134,19 +141,19 @@ pub fn listen(app: App) {
         if key == "KeyQ" {
             end_loop(app);
         }
-        if app.mode.get_untracked() == Mode::Raid {
-            let digit = key.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok());
-            if let Some(entry) = digit.map(|d| d.wrapping_sub(1)).filter(|e| *e < SHOP.len()) {
-                game::buy(entry);
-            }
-            if key == "Enter" {
-                game::ready();
-            }
+        if let Some(n) = key.strip_prefix("Digit").and_then(|d| d.parse().ok()) {
+            game::digit(n);
+        }
+        if key == "Enter" && app.mode.get_untracked() == Mode::Raid {
+            game::ready();
         }
         c.update_value(|c| {
             c.wait = false;
             c.jump |= key == "Space";
             c.reload |= key == "KeyR";
+            if key == "KeyQ" {
+                c.swap = Some(Swap::Last);
+            }
             c.held.insert(key);
         });
     });
@@ -164,6 +171,17 @@ pub fn listen(app: App) {
             let (dx, dy) = (js::num(&e, "movementX").unwrap_or(0.0), js::num(&e, "movementY").unwrap_or(0.0));
             c.update_value(|c| c.turn(-dx * k, -dy * k));
         }
+    });
+    window_event_listener(leptos::ev::wheel, move |e| {
+        if !running() || e.delta_y() == 0.0 {
+            return;
+        }
+        let swap = if e.delta_y() > 0.0 { Swap::Next } else { Swap::Back };
+        c.update_value(|c| {
+            if js::now() - c.flicked > FLICK {
+                (c.swap, c.flicked) = (Some(swap), js::now());
+            }
+        });
     });
     js::listen(&win, "blur", move |_| {
         c.update_value(|c| {
@@ -307,6 +325,8 @@ pub fn TouchControls() -> impl IntoView {
                 view! { <path d="M5 14l7-8 7 8M12 6v14"/> }.into_any())}
             {button("load", "Reload", "", |app, on| app.controls.update_value(|c| c.reload |= on),
                 view! { <path d="M8 21V9l4-6 4 6v12zM8 16h8"/> }.into_any())}
+            {button("swap", "Change weapon", "arn rd", |app, on| if on { app.controls.update_value(|c| c.swap = Some(Swap::Next)) },
+                view! { <path d="M4 8h14l-4-4M20 16H6l4 4"/> }.into_any())}
             {button("use", "Plant or defuse", "rd", |app, on| app.controls.update_value(|c| c.act_button = on),
                 view! { <rect x="4" y="9" width="16" height="10" rx="1"/><path d="M9 9V6h6v3M8 14h3M15 13v2"/> }.into_any())}
             {button("skip", "Rewind now", "loop", |app, on| if on { end_loop(app) },

@@ -2,7 +2,7 @@
 //! and hand out better guns, from a pistol at level 1 to a minigun at level 25.
 
 use crate::{
-    Body, DT, EYE, Event, HZ, Input, Kind, Solid, Vec2, Vec3, dir, ray_sphere, wall_dist,
+    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir, knife, ray_sphere, wall_dist,
     nav::{Grid, N}, wrap, yaw_of,
 };
 
@@ -153,6 +153,10 @@ pub struct Fighter {
     pub xp: u32,
     pub ammo: u32,
     pub reload: u32,
+    /// Whether the knife is in hand instead of the gun.
+    pub knife: bool,
+    /// Ticks until the weapon in hand is ready.
+    pub draw: u32,
     pub kills: u32,
     pub deaths: u32,
     pub streak: u32,
@@ -184,6 +188,8 @@ impl Fighter {
             xp: 0,
             ammo: GUNS[gun_at(level)].mag,
             reload: 0,
+            knife: false,
+            draw: 0,
             kills: 0,
             deaths: 0,
             streak: 0,
@@ -212,6 +218,29 @@ impl Fighter {
         self.dead == 0
     }
 
+    /// What the weapon in hand is called.
+    pub fn weapon(&self) -> &'static str {
+        if self.knife { "Knife" } else { self.gun().name }
+    }
+
+    /// 1 when a slash with the knife begins, 0 once it is over.
+    pub fn swing(&self) -> f32 {
+        if self.knife && self.draw == 0 { self.cool as f32 / knife::GAP as f32 } else { 0.0 }.min(1.0)
+    }
+
+    /// True if that changes the weapon in hand.
+    fn swap(&mut self, swap: Swap) -> bool {
+        let knife = match swap {
+            Swap::To(slot) => slot == Slot::Knife,
+            _ => !self.knife,
+        };
+        let new = knife != self.knife;
+        if new {
+            (self.knife, self.draw, self.reload) = (knife, knife::DRAW, 0);
+        }
+        new
+    }
+
     /// Where a shot goes now, recoil included, as yaw and pitch.
     pub fn aim(&self) -> (f32, f32) {
         (self.yaw + self.recoil.x, (self.pitch + self.recoil.y).min(1.5))
@@ -224,6 +253,9 @@ impl Fighter {
 
     /// Largest angle by which a shot can miss the aim now. Standing still is the most accurate.
     pub fn spread(&self) -> f32 {
+        if self.knife {
+            return 0.0;
+        }
         let gun = self.gun();
         // Pellets keep most of their pattern whatever the shooter does.
         let (still, run) = if gun.pellets > 1 { (0.8, 0.008) } else { (0.45, 0.026) };
@@ -251,8 +283,9 @@ pub struct Io {
     pub orbs: Vec<Orb>,
     pub solids: Vec<Solid>,
     pub events: Vec<Event>,
-    /// Who last killed the player.
+    /// Who last killed the player, and with what.
     pub killer: usize,
+    pub killed_with: &'static str,
     grid: Grid,
     rng: Rng,
 }
@@ -268,6 +301,7 @@ impl Io {
             solids,
             events: vec![],
             killer: 0,
+            killed_with: "",
             rng: Rng(seed.wrapping_mul(2654435761) | 1),
         };
         let level = level.clamp(1, MAX_LEVEL);
@@ -371,10 +405,12 @@ impl Io {
         let tick = self.tick;
         let aimed = input.auto_fire && self.aimed(i);
         let f = &mut self.who[i];
+        f.draw = f.draw.saturating_sub(1);
+        let swapped = input.swap.is_some_and(|s| f.swap(s));
         f.yaw = input.yaw;
         f.pitch = input.pitch.clamp(-1.5, 1.5);
         let mut body = Body { pos: f.pos, vel: f.vel, grounded: f.grounded };
-        let jumped = body.walk(input, SPEED, &self.solids, HALF);
+        let jumped = body.walk(input, SPEED * if f.knife { knife::PACE } else { 1.0 }, &self.solids, HALF);
         (f.pos, f.vel, f.grounded) = (body.pos, body.vel, body.grounded);
 
         f.safe = f.safe.saturating_sub(1);
@@ -386,9 +422,15 @@ impl Io {
         f.cool = f.cool.saturating_sub(1);
         // The aim creeps back once the trigger is let go.
         f.recoil *= if f.cool == 0 { 0.88 } else { 0.985 };
-        let mut fire = false;
-        let mut reloading = false;
-        if f.reload > 0 {
+        let (mut fire, mut slash, mut reloading) = (false, false, false);
+        if f.draw > 0 {
+        } else if f.knife {
+            if (input.fire || aimed) && f.cool == 0 {
+                f.cool = knife::GAP;
+                f.safe = 0;
+                slash = true;
+            }
+        } else if f.reload > 0 {
             f.reload -= 1;
             if f.reload == 0 {
                 f.ammo = gun.mag;
@@ -410,6 +452,12 @@ impl Io {
             if reloading {
                 self.events.push(Event::Reload);
             }
+            if swapped {
+                self.events.push(Event::Swap);
+            }
+        }
+        if slash {
+            self.slash(i);
         }
         if fire {
             let f = &self.who[i];
@@ -448,8 +496,28 @@ impl Io {
     /// Would a shot from `i` land on somebody right now?
     pub fn aimed(&self, i: usize) -> bool {
         let f = &self.who[i];
+        if f.knife {
+            return f.alive() && self.in_reach(i).is_some_and(|j| self.who[j].safe == 0);
+        }
         let (t, hit) = self.trace(i, f.eye(), dir(f.aim().0, f.aim().1));
         f.alive() && t < f.gun().range && hit.is_some_and(|(j, _)| self.who[j].safe == 0)
+    }
+
+    /// Whom a slash from `i` would hit now.
+    fn in_reach(&self, i: usize) -> Option<usize> {
+        let f = &self.who[i];
+        let others = self.who.iter().enumerate().filter(|(j, f)| *j != i && f.alive());
+        knife::target(&self.solids, f.pos, f.yaw, others.map(|(j, f)| (j, f.pos)))
+    }
+
+    fn slash(&mut self, i: usize) {
+        let (pos, eye) = (self.who[i].pos, self.who[i].eye());
+        self.events.push(Event::Slash { at: eye, ghost: i != 0 });
+        let Some(j) = self.in_reach(i) else { return };
+        let f = &self.who[j];
+        // In shares of the health bar, so that it stays useful at every level.
+        let dmg = knife::damage(pos, f.pos, f.yaw) * max_hp(f.level);
+        self.hurt(i, j, dmg, eye, knife::mark(pos, f.pos));
     }
 
     fn shoot(&mut self, i: usize, o: Vec3, d: Vec3, gun: &Gun) {
@@ -457,14 +525,20 @@ impl Io {
         let t_end = t.min(gun.range);
         let at = o + d * t_end;
         self.events.push(Event::Shot { from: o, to: at, ghost: i != 0 });
-        let Some((j, part)) = hit.filter(|_| t <= gun.range) else { return };
+        if let Some((j, part)) = hit.filter(|_| t <= gun.range) {
+            self.hurt(i, j, gun.dmg * part, o, at);
+        }
+    }
+
+    /// `i` hits `j` from `o` at the point `at`.
+    fn hurt(&mut self, i: usize, j: usize, dmg: f32, o: Vec3, at: Vec3) {
         if self.who[j].safe > 0 {
             self.events.push(Event::Blocked { at, ghost: i != 0 });
             return;
         }
         let tick = self.tick;
         let f = &mut self.who[j];
-        f.hp -= gun.dmg * part * if j == 0 { MERCY } else { 1.0 };
+        f.hp -= dmg * if j == 0 { MERCY } else { 1.0 };
         f.hit_at = tick;
         f.last_hurt = tick;
         f.hurt_by = Some(i);
@@ -486,7 +560,7 @@ impl Io {
         self.events.push(Event::Kill { at: at + Vec3::Y, kind: Kind::Drone, ghost: i != 0 });
         self.events.push(Event::Frag { killer: i, victim: j, xp });
         if j == 0 {
-            self.killer = i;
+            (self.killer, self.killed_with) = (i, self.who[i].weapon());
             self.events.push(Event::Died { by: i });
         }
         // Part of the loot lies around for whoever is quick.
@@ -634,6 +708,12 @@ impl Io {
             let off = wrap(look.x - f.yaw).abs();
             let burst = (t * 1.3).sin() > -0.55;
             out.fire = f.mind.seen > 24 && off < 0.12 && dist < f.gun().range && burst;
+            if f.knife {
+                out.fire = f.mind.seen > 24 && off < 0.5 && dist < knife::REACH;
+                out.swap = (dist > knife::GIVE_UP).then_some(Swap::To(Slot::Main));
+            } else if f.ammo == 0 && (f.reload == 0 || f.reload > knife::SOON) && dist < knife::RUSH {
+                out.swap = Some(Swap::To(Slot::Knife));
+            }
             if f.vel.length() < 1.0 {
                 f.mind.stuck += 1;
             }
@@ -645,13 +725,14 @@ impl Io {
             let fwd = d.with_y(0.0).normalize_or_zero();
             let hurt = f.hp < max_hp(f.level) * 0.3;
             let push = if hurt { -0.9 } else { ((dist - best) / 4.0).clamp(-0.7, 0.9) };
-            go = fwd.cross(Vec3::Y) * f.mind.strafe * 0.75 + fwd * push;
+            go = if f.knife { fwd } else { fwd.cross(Vec3::Y) * f.mind.strafe * 0.75 + fwd * push };
             f.mind.path.clear();
         } else {
             f.mind.seen = 0;
             let ahead = if go == Vec3::ZERO { dir(f.yaw, 0.0) } else { go };
             look = Vec2::new(yaw_of(ahead) + (t * 0.8).sin() * 0.5, 0.0);
             out.reload = f.ammo * 2 < f.gun().mag;
+            out.swap = f.knife.then_some(Swap::To(Slot::Main));
             // Wedged against something: plan again.
             f.mind.stuck = if f.vel.length() < 0.8 { f.mind.stuck + 1 } else { 0 };
             if f.mind.stuck > 40 {
@@ -729,6 +810,32 @@ mod tests {
     }
 
     #[test]
+    fn a_knife_kills_from_behind_and_hurts_from_the_front() {
+        for (facing, dies) in [(0.0, true), (std::f32::consts::PI, false)] {
+            let mut g = Io::new(20, 0, 5);
+            for f in &mut g.who[2..] {
+                f.dead = u32::MAX;
+            }
+            g.solids.clear();
+            g.who[0].pos = Vec3::new(0.0, 0.0, 30.0);
+            let knife = Input { swap: Some(Swap::To(Slot::Knife)), ..Input::default() };
+            for _ in 0..=knife::DRAW {
+                g.step(&knife);
+            }
+            let max = max_hp(g.who[1].level);
+            let f = &mut g.who[1];
+            (f.pos, f.yaw, f.safe, f.hp, f.mind.think) = (Vec3::new(0.0, 0.0, 28.4), facing, 0, max, 99);
+            assert!(g.aimed(0));
+            g.act(0, &Input { fire: true, ..Input::default() });
+            assert_eq!(!g.who[1].alive(), dies);
+            assert!(dies || (g.who[1].hp - max * (1.0 - knife::CUT)).abs() < 0.1);
+            // Back to the gun, with the rounds it had.
+            g.act(0, &Input { swap: Some(Swap::Last), ..Input::default() });
+            assert!(!g.who[0].knife && g.who[0].ammo == g.who[0].gun().mag);
+        }
+    }
+
+    #[test]
     fn nobody_ends_up_inside_a_wall() {
         let mut g = Io::new(10, 0, 3);
         for _ in 0..HZ * 60 {
@@ -748,7 +855,7 @@ mod tests {
             let mut g = Io::new(1, 0, seed);
             g.who[0].mind.skill = 0.5;
             let mut first = [0u32; 26];
-            let (mut mins, mut orbs) = (0, 0);
+            let (mut mins, mut orbs, mut slashes) = (0, 0, 0);
             while mins < 60 * HZ * 60 && g.who[0].level < MAX_LEVEL {
                 let i = if g.who[0].alive() { g.think(0) } else { Input::default() };
                 g.step(&i);
@@ -757,6 +864,7 @@ mod tests {
                 if first[l] == 0 {
                     first[l] = mins / HZ;
                 }
+                slashes += g.events.iter().filter(|e| matches!(e, Event::Slash { .. })).count();
                 orbs += g.events.iter().filter(|e| matches!(e, Event::Orb)).count();
                 g.events.clear();
             }
@@ -764,7 +872,7 @@ mod tests {
             reached += (me.level == MAX_LEVEL) as u32;
             let bots: u32 = g.who[1..].iter().map(|f| f.kills).sum();
             println!(
-                "seed {seed}: level {} after {} s, {} kills, {} deaths, {orbs} orbs, bot kills {bots}, \
+                "seed {seed}: level {} after {} s, {} kills, {} deaths, {orbs} orbs, {slashes} slashes, bot kills {bots}, \
                  seconds to 5/10/15/20/25: {:?}",
                 me.level, mins / HZ, me.kills, me.deaths, [5, 10, 15, 20, 25].map(|l| first[l])
             );

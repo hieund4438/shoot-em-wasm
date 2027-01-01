@@ -1,11 +1,11 @@
 //! Keyboard and mouse.
 
 use bevy::{
-    input::mouse::AccumulatedMouseMotion,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowMode},
 };
-use sim::{Vec2, raid::SHOP, wrap};
+use sim::{Swap, Vec2, raid::SHOP, wrap};
 
 use crate::{
     FULL,
@@ -54,6 +54,7 @@ pub fn play(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
+    wheel: Res<AccumulatedMouseScroll>,
     session: Res<Session>,
     settings: Res<Settings>,
 ) {
@@ -77,10 +78,15 @@ pub fn play(
         g.input.act = keys.pressed(KeyCode::KeyE);
         g.jump |= keys.just_pressed(KeyCode::Space);
         g.reload |= keys.just_pressed(KeyCode::KeyR);
+        if keys.just_pressed(KeyCode::KeyQ) {
+            g.swap = Some(Swap::Last);
+        } else if wheel.delta.y != 0.0 {
+            g.swap = Some(if wheel.delta.y < 0.0 { Swap::Next } else { Swap::Back });
+        }
     });
-    for (entry, key) in DIGITS.into_iter().enumerate() {
+    for (n, key) in (1..).zip(DIGITS) {
         if keys.just_pressed(key) {
-            game::buy(entry);
+            game::digit(n);
         }
     }
     if keys.just_pressed(KeyCode::Enter) {

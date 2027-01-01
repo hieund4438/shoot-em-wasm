@@ -6,7 +6,10 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 use game::status::{Me, RaidView};
-use sim::raid::{SHOP, TEAM};
+use sim::{
+    Slot,
+    raid::{SHOP, TEAM},
+};
 
 use crate::{
     map::{self, Map},
@@ -42,6 +45,9 @@ pub enum Part {
     GunBox,
     Ammo,
     AmmoWord,
+    /// A weapon that is carried: its line and the words on it.
+    Arm(usize),
+    ArmName(usize),
     Money,
     Job,
     JobText,
@@ -205,6 +211,13 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
                 c.spawn(text(Part::Ammo, head(40.0), INK));
                 c.spawn(text(Part::AmmoWord, body(14.0), INK));
             });
+        let list = Node { right: px(16), bottom: px(82), row_gap: px(3), flex_direction: FlexDirection::Column, align_items: AlignItems::End, ..absolute() };
+        hud.spawn(list).with_children(|c| {
+            for i in 0..Slot::ALL.len() {
+                let node = Node { padding: UiRect::axes(px(10), px(2)), ..default() };
+                c.spawn((Part::Arm(i), node, BackgroundColor(PAPER))).with_child(text(Part::ArmName(i), body(14.0), INK));
+            }
+        });
         hud.spawn((stat(Node { left: px(16), bottom: px(82), ..absolute() }), BackgroundColor(PAPER)))
             .with_child(text(Part::Money, head(26.0), INK));
 
@@ -334,8 +347,16 @@ pub fn draw(
                 ink = Some(if me.low { Color::WHITE } else { INK });
             }
             Part::GunBox => shown = !shopping,
-            Part::Ammo => words = Some(me.ammo.map_or("–".into(), |a| a.to_string())),
-            Part::AmmoWord => words = Some(if me.ammo.is_some() { "rounds" } else { "reloading" }.into()),
+            Part::Ammo => (shown, words) = (me.slot != Slot::Knife, Some(me.rounds().0)),
+            Part::AmmoWord => words = Some(me.rounds().1.into()),
+            Part::Arm(i) => {
+                shown = !shopping && me.arms[i].is_some();
+                fill = Some(if me.slot == Slot::ALL[i] { INK } else { PAPER });
+            }
+            Part::ArmName(i) => {
+                words = me.arms[i].map(|name| format!("{}  {name}", i + 1));
+                ink = Some(if me.slot == Slot::ALL[i] { SAND } else { INK });
+            }
             Part::Money => words = Some(format!("${}", v.money)),
             Part::Job => shown = v.job.is_some(),
             Part::JobText => {

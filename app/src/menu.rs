@@ -101,6 +101,7 @@ pub fn MenuView() -> impl IntoView {
         let touch: &[_] = &[
             ("Left side", "drag to move"),
             ("Right side", "drag to aim"),
+            ("Arrows button", "change weapons"),
             ("Bomb button", "bomb mode only: hold to plant or defuse"),
             ("Rewind button", "time loop only: end the loop early"),
         ];
@@ -109,6 +110,7 @@ pub fn MenuView() -> impl IntoView {
             ("Mouse", "aim and shoot"),
             ("Space", "jump"),
             ("R", "reload"),
+            ("1 to 3, wheel, Q", "change weapons"),
             ("E", "bomb mode only: hold to plant or defuse"),
             ("1 to 9", "bomb mode only: buy before a round"),
             ("Q", "time loop only: rewind early"),

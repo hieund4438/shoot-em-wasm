@@ -223,8 +223,8 @@ pub fn receive(mut session: ResMut<Session>, settings: Res<Settings>) {
 pub fn send(session: Res<Session>) {
     let frame = game::with(|g| {
         let lan = g.lan.as_mut()?;
-        let input = Input { jump: std::mem::take(&mut g.jump), reload: std::mem::take(&mut g.reload), ..g.input };
-        Some((input, std::mem::take(&mut lan.out)))
+        let out = std::mem::take(&mut lan.out);
+        Some((g.take_input(), out))
     });
     if let Some((input, out)) = frame {
         session.tell(ToServer::Act(input));

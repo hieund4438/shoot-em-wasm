@@ -5,9 +5,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Body, DT, EYE, Event, HZ, Input, Kind, Solid, Vec2, Vec3, dir,
+    Body, DT, EYE, Event, HZ, Input, Kind, Slot, Solid, Swap, Vec2, Vec3, dir,
     io::{Gun, HALF, PARTS, Rng, gun},
-    nav::Grid, ray_sphere, town, wall_dist, wrap, yaw_of,
+    knife, nav::Grid, ray_sphere, town, wall_dist, wrap, yaw_of,
 };
 
 pub const TEAM: usize = 5;
@@ -41,7 +41,7 @@ pub const SITE: f32 = 4.5;
 
 pub struct Arm {
     pub gun: Gun,
-    /// Which of `io::GUNS` it looks and sounds like.
+    /// Which of `io::GUNS` it looks and sounds like, or the knife's number after those.
     pub model: usize,
     pub price: u32,
     /// Radians the barrel climbs per shot.
@@ -54,8 +54,8 @@ const fn arm(gun: Gun, model: usize, price: u32, kick: f32, pace: f32) -> Arm {
     Arm { gun, model, price, kick, pace }
 }
 
-/// The first one is free.
-pub const ARMS: [Arm; 8] = [
+/// The first one is free, and nobody ever loses the last one.
+pub const ARMS: [Arm; 9] = [
     arm(gun("Glock 17", 22.0, 1, 10, 17, 120, 0.007, 50.0), 0, 0, 0.011, 1.0),
     arm(gun("Desert Eagle", 48.0, 1, 18, 7, 130, 0.006, 60.0), 1, 700, 0.036, 0.97),
     arm(gun("Uzi", 20.0, 1, 5, 32, 130, 0.020, 38.0), 2, 1000, 0.011, 1.0),
@@ -64,7 +64,15 @@ pub const ARMS: [Arm; 8] = [
     arm(gun("AK-47", 36.0, 1, 6, 30, 145, 0.006, 80.0), 5, 2700, 0.017, 0.90),
     arm(gun("M4A1", 31.0, 1, 5, 30, 150, 0.005, 80.0), 6, 2900, 0.013, 0.91),
     arm(gun("SCAR-H", 55.0, 1, 9, 20, 160, 0.003, 90.0), 9, 3900, 0.024, 0.87),
+    arm(gun("Knife", knife::CUT * 100.0, 1, knife::GAP, 0, 0, 0.0, knife::REACH), knife::MODEL, 0, 0.0, knife::PACE),
 ];
+/// Index in [`ARMS`].
+pub const KNIFE: usize = ARMS.len() - 1;
+
+/// Where a gun from [`ARMS`] is carried.
+fn slot_for(arm: usize) -> Slot {
+    if arm < 2 { Slot::Side } else { Slot::Main }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item {
@@ -286,6 +294,13 @@ struct Mind {
     post: usize,
 }
 
+/// A gun somebody carries, as an index in [`ARMS`], with the rounds in it.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Loaded {
+    pub arm: usize,
+    pub ammo: u32,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Unit {
     pub pos: Vec3,
@@ -297,9 +312,14 @@ pub struct Unit {
     pub hp: f32,
     pub armor: f32,
     pub kit: bool,
-    /// Index in [`ARMS`].
-    pub arm: usize,
-    pub ammo: u32,
+    /// What is carried in the first two of [`Slot::ALL`].
+    pub guns: [Option<Loaded>; 2],
+    /// The weapon in hand.
+    pub slot: Slot,
+    #[serde(skip)]
+    last: Slot,
+    /// Ticks until the weapon in hand is ready.
+    pub draw: u32,
     pub reload: u32,
     pub money: u32,
     pub kills: u32,
@@ -309,8 +329,8 @@ pub struct Unit {
     pub recoil: Vec2,
     /// Ticks spent on planting or defusing.
     pub work: u32,
-    /// Who took it down in this round.
-    pub killer: Option<usize>,
+    /// Who took it down in this round, and with which of [`ARMS`].
+    pub killer: Option<(usize, usize)>,
     /// Shots in the current spray.
     spray: f32,
     grounded: bool,
@@ -332,8 +352,63 @@ impl Unit {
         self.hp > 0.0
     }
 
+    /// The gun in a slot.
+    pub fn gun(&self, slot: Slot) -> Option<Loaded> {
+        self.guns.get(slot as usize).copied().flatten()
+    }
+
+    /// The weapon in hand, as an index in [`ARMS`].
+    pub fn held(&self) -> usize {
+        self.gun(self.slot).map_or(KNIFE, |g| g.arm)
+    }
+
     pub fn arm(&self) -> &'static Arm {
-        &ARMS[self.arm]
+        &ARMS[self.held()]
+    }
+
+    /// Rounds in the gun in hand.
+    pub fn ammo(&self) -> Option<u32> {
+        self.gun(self.slot).map(|g| g.ammo)
+    }
+
+    /// 1 when a slash with the knife begins, 0 once it is over.
+    pub fn swing(&self) -> f32 {
+        if self.slot == Slot::Knife && self.draw == 0 { self.cool as f32 / knife::GAP as f32 } else { 0.0 }.min(1.0)
+    }
+
+    fn has(&self, slot: Slot) -> bool {
+        slot == Slot::Knife || self.gun(slot).is_some()
+    }
+
+    fn best(&self) -> Slot {
+        Slot::ALL.into_iter().find(|&s| self.has(s)).unwrap_or(Slot::Knife)
+    }
+
+    fn load(&mut self, ammo: u32) {
+        if let Some(Some(gun)) = self.guns.get_mut(self.slot as usize) {
+            gun.ammo = ammo;
+        }
+    }
+
+    /// True if that changes the weapon in hand.
+    fn swap(&mut self, swap: Swap) -> bool {
+        let steps = |step: usize| {
+            (1..3).map(|k| Slot::ALL[(self.slot as usize + k * step) % 3]).find(|&s| self.has(s)).unwrap_or(self.slot)
+        };
+        let new = match swap {
+            Swap::To(slot) => slot,
+            Swap::Next => steps(1),
+            Swap::Back => steps(2),
+            Swap::Last if self.last != self.slot && self.has(self.last) => self.last,
+            Swap::Last => steps(1),
+        };
+        if new == self.slot || !self.has(new) {
+            return false;
+        }
+        (self.last, self.slot) = (self.slot, new);
+        // A magazine that was not in yet has to wait.
+        (self.draw, self.reload) = (knife::DRAW, 0);
+        true
     }
 
     /// Where a shot goes now, recoil included, as yaw and pitch.
@@ -345,12 +420,16 @@ impl Unit {
     pub fn spread(&self) -> f32 {
         let unsteady = if self.grounded { self.vel.with_y(0.0).length() / SPEED * 0.028 } else { 0.09 };
         let gun = &self.arm().gun;
+        if self.slot == Slot::Knife {
+            return 0.0;
+        }
         gun.spread + unsteady * if gun.pellets > 1 { 0.3 } else { 1.0 }
     }
 
+    /// Get a gun, full, in place of the one in its slot, and hold the best one.
     fn take(&mut self, arm: usize) {
-        self.arm = arm;
-        (self.ammo, self.reload) = (ARMS[arm].gun.mag, 0);
+        self.guns[slot_for(arm) as usize] = Some(Loaded { arm, ammo: ARMS[arm].gun.mag });
+        (self.slot, self.last, self.draw, self.reload) = (self.best(), Slot::Knife, 0, 0);
     }
 }
 
@@ -475,7 +554,7 @@ impl Raid {
                 u.money = PURSE;
             }
             if new_half || !u.alive() {
-                (u.arm, u.armor, u.kit) = (0, 0.0, false);
+                (u.guns, u.armor, u.kit) = ([None; 2], 0.0, false);
             }
             let start = MAPS[self.map].starts[!attacking as usize];
             u.pos = start + Vec3::X * ((i % TEAM) as f32 * 2.4 - 4.8);
@@ -484,7 +563,10 @@ impl Raid {
             (u.yaw, u.pitch) = (if attacking { 0.0 } else { std::f32::consts::PI }, 0.0);
             (u.hp, u.recoil, u.work, u.spray, u.cool) = (100.0, Vec2::ZERO, 0, 0.0, 0);
             (u.hurt_by, u.killer, u.grounded) = (None, None, true);
-            u.take(u.arm);
+            // Everybody starts with full guns, and at least with the free one.
+            for arm in [u.gun(Slot::Side).map_or(0, |g| g.arm)].into_iter().chain(u.gun(Slot::Main).map(|g| g.arm)) {
+                u.take(arm);
+            }
             u.mind = Mind { skill, phase, ..Mind::default() };
         }
         self.site = self.rng.below(2);
@@ -511,7 +593,7 @@ impl Raid {
     pub fn can_buy(&self, i: usize, item: Item) -> bool {
         let u = &self.units[i];
         let useful = match item {
-            Item::Arm(a) => u.arm != a,
+            Item::Arm(a) => u.gun(slot_for(a)).is_none_or(|g| g.arm != a),
             Item::Armor => u.armor < 100.0,
             Item::Kit => !u.kit && !self.attacking(i),
         };
@@ -541,14 +623,15 @@ impl Raid {
 
     fn shop_for(&mut self, i: usize) {
         let money = self.units[i].money;
-        if self.units[i].arm < 5 {
+        let old = self.units[i].gun(self.units[i].best()).map_or(0, |g| g.arm);
+        if old < 5 {
             // The dearest gun that leaves something for armor, or now and then a cheaper one.
             let spare = money.saturating_sub(if money > 3000 { 650 } else { 0 });
-            let can: Vec<usize> = (1..ARMS.len()).filter(|&a| ARMS[a].price <= spare).collect();
+            let can: Vec<usize> = (1..KNIFE).filter(|&a| ARMS[a].price <= spare).collect();
             if let Some(&best) = can.last() {
                 let pick = if self.rng.unit() < 0.6 { best } else { can[can.len() - 1 - self.rng.below(can.len().min(3))] };
                 // Early on, saving for a rifle can be the better plan.
-                if pick > self.units[i].arm && (pick >= 4 || self.rng.unit() < 0.5) {
+                if pick > old && (pick >= 4 || self.rng.unit() < 0.5) {
                     self.buy(i, Item::Arm(pick));
                 }
             }
@@ -594,7 +677,7 @@ impl Raid {
             match *to {
                 To::Only(i) if i != me => return None,
                 To::By(i) => {
-                    if let Event::Shot { ghost, .. } | Event::Hit { ghost, .. } | Event::Kill { ghost, .. } = &mut event {
+                    if let Event::Shot { ghost, .. } | Event::Slash { ghost, .. } | Event::Hit { ghost, .. } | Event::Kill { ghost, .. } = &mut event {
                         *ghost = i != me;
                     }
                 }
@@ -635,7 +718,7 @@ impl Raid {
             }
             let mut cmd = if self.humans[i] { inputs[i] } else { self.think(i) };
             if self.stage == Stage::Buy {
-                cmd = Input { yaw: cmd.yaw, pitch: cmd.pitch, ..Input::default() };
+                cmd = Input { yaw: cmd.yaw, pitch: cmd.pitch, swap: cmd.swap, ..Input::default() };
             }
             self.act(i, &cmd);
         }
@@ -729,6 +812,10 @@ impl Raid {
         let aimed = input.auto_fire && self.aimed(i);
         let tick = self.tick;
         let u = &mut self.units[i];
+        u.draw = u.draw.saturating_sub(1);
+        if input.swap.is_some_and(|s| u.swap(s)) {
+            self.events.push((To::Only(i), Event::Swap));
+        }
         u.yaw = input.yaw;
         u.pitch = input.pitch.clamp(-1.5, 1.5);
         let mut body = Body { pos: u.pos, vel: u.vel, grounded: u.grounded };
@@ -744,7 +831,8 @@ impl Raid {
         }
         // The aim creeps back once the trigger is let go.
         u.recoil *= if u.cool == 0 { 0.88 } else { 0.985 };
-        let (mut fire, mut reloading) = (false, false);
+        let (mut fire, mut slash, mut reloading) = (false, false, false);
+        let ammo = u.ammo().unwrap_or(0);
         if let Some(needed) = job {
             u.work += 1;
             if u.work >= needed {
@@ -754,17 +842,23 @@ impl Raid {
             return;
         }
         u.work = 0;
-        if u.reload > 0 {
+        if u.draw > 0 {
+        } else if u.slot == Slot::Knife {
+            if (input.fire || aimed) && u.cool == 0 {
+                u.cool = arm.gun.gap;
+                slash = true;
+            }
+        } else if u.reload > 0 {
             u.reload -= 1;
             if u.reload == 0 {
-                u.ammo = arm.gun.mag;
+                u.load(arm.gun.mag);
             }
-        } else if u.ammo == 0 || (input.reload && u.ammo < arm.gun.mag) {
+        } else if ammo == 0 || (input.reload && ammo < arm.gun.mag) {
             u.reload = arm.gun.reload;
             reloading = true;
         } else if (input.fire || aimed) && u.cool == 0 {
             u.cool = arm.gun.gap;
-            u.ammo -= 1;
+            u.load(ammo - 1);
             fire = true;
         }
         if jumped {
@@ -772,6 +866,9 @@ impl Raid {
         }
         if reloading {
             self.events.push((To::Only(i), Event::Reload));
+        }
+        if slash {
+            return self.slash(i);
         }
         if fire {
             let (yaw, pitch) = u.aim();
@@ -834,20 +931,49 @@ impl Raid {
     /// Would a shot from `i` land on an opponent right now?
     pub fn aimed(&self, i: usize) -> bool {
         let u = &self.units[i];
+        if u.slot == Slot::Knife {
+            return u.alive() && self.in_reach(i).is_some();
+        }
         let (yaw, pitch) = u.aim();
         let (t, hit) = self.trace(i, u.eye(), dir(yaw, pitch));
         u.alive() && t < u.arm().gun.range && hit.is_some()
+    }
+
+    /// The opponent that a slash from `i` would hit now.
+    fn in_reach(&self, i: usize) -> Option<usize> {
+        let u = &self.units[i];
+        let others = self.units.iter().enumerate().filter(|(j, u)| team(*j) != team(i) && u.alive());
+        knife::target(&self.solids, u.pos, u.yaw, others.map(|(j, u)| (j, u.pos)))
+    }
+
+    fn slash(&mut self, i: usize) {
+        let (pos, eye) = (self.units[i].pos, self.units[i].eye());
+        self.tell(To::By(i), Event::Slash { at: eye, ghost: false });
+        if let Some(j) = self.in_reach(i) {
+            let u = &self.units[j];
+            self.hurt(i, j, knife::damage(pos, u.pos, u.yaw) * 100.0, eye, knife::mark(pos, u.pos));
+        }
     }
 
     fn shoot(&mut self, i: usize, o: Vec3, d: Vec3, gun: &Gun) {
         let (t, hit) = self.trace(i, o, d);
         let at = o + d * t.min(gun.range);
         self.tell(To::By(i), Event::Shot { from: o, to: at, ghost: false });
-        let Some((j, part)) = hit.filter(|_| t <= gun.range && self.stage != Stage::Over) else { return };
+        if let Some((j, part)) = hit.filter(|_| t <= gun.range) {
+            self.hurt(i, j, gun.dmg * part, o, at);
+        }
+    }
+
+    /// `i` hits `j` from `o` at the point `at`. Nobody gets hurt once the round is decided.
+    fn hurt(&mut self, i: usize, j: usize, dmg: f32, o: Vec3, at: Vec3) {
+        if self.stage == Stage::Over {
+            return;
+        }
         let tick = self.tick;
         let mercy = if self.humans[j] && !self.humans[i] { MERCY } else { 1.0 };
+        let with = self.units[i].held();
         let u = &mut self.units[j];
-        let mut dmg = gun.dmg * part * mercy;
+        let mut dmg = dmg * mercy;
         if u.armor > 0.0 {
             u.armor = (u.armor - dmg * 0.4).max(0.0);
             dmg *= ARMOR;
@@ -861,7 +987,7 @@ impl Raid {
             let u = &mut self.units[j];
             u.deaths += 1;
             u.work = 0;
-            u.killer = Some(i);
+            u.killer = Some((i, with));
             let body = u.pos + Vec3::Y;
             self.units[i].kills += 1;
             self.pay(i, KILL);
@@ -1014,6 +1140,13 @@ impl Raid {
             // Short bursts from afar, long ones up close.
             let burst = dist < 9.0 || (t * 6.0).sin() > -0.2;
             out.fire = u.mind.seen > 24 && off < 0.10 && dist < u.arm().gun.range && burst;
+            let rush = u.slot == Slot::Knife;
+            if rush {
+                out.fire = u.mind.seen > 24 && off < 0.5 && dist < knife::REACH;
+                out.swap = (dist > knife::GIVE_UP).then_some(Swap::To(u.best()));
+            } else if u.ammo() == Some(0) && (u.reload == 0 || u.reload > knife::SOON) && dist < knife::RUSH {
+                out.swap = Some(Swap::To(Slot::Knife));
+            }
             if u.vel.length() < 1.0 {
                 u.mind.stuck += 1;
             }
@@ -1025,14 +1158,15 @@ impl Raid {
             let forward = d.with_y(0.0).normalize_or_zero();
             let push = if dist > u.arm().gun.range * 0.6 { 0.8 } else { 0.0 };
             let side = if (t * 1.1).sin() > 0.0 { 0.55 } else { 0.0 };
-            go = forward.cross(Vec3::Y) * u.mind.strafe * side + forward * push;
+            go = if rush { forward } else { forward.cross(Vec3::Y) * u.mind.strafe * side + forward * push };
             u.mind.path.clear();
         } else {
             u.mind.seen = 0;
             out.act = job && (go == Vec3::ZERO || self.grid.spot(u.pos).is_some());
             let ahead = if go == Vec3::ZERO { watch - u.pos } else { go };
             look = Vec2::new(yaw_of(ahead) + (t * 0.8).sin() * 0.45, if out.act { -0.9 } else { 0.0 });
-            out.reload = u.ammo * 2 < u.arm().gun.mag;
+            out.reload = u.ammo().is_some_and(|a| a * 2 < u.arm().gun.mag);
+            out.swap = (u.slot == Slot::Knife).then_some(Swap::To(u.best()));
             u.mind.stuck = if go != Vec3::ZERO && u.vel.length() < 0.8 { u.mind.stuck + 1 } else { 0 };
             if u.mind.stuck > 40 {
                 u.mind.stuck = 0;
@@ -1084,7 +1218,7 @@ mod tests {
         let mut g = Raid::new(0, 1);
         assert!(!g.buy(0, Item::Arm(5)));
         assert!(g.buy(0, Item::Arm(1)));
-        assert_eq!((g.units[0].arm, g.units[0].money), (1, 100));
+        assert_eq!((g.units[0].held(), g.units[0].money), (1, 100));
         g.units[0].money = 5000;
         assert!(!g.buy(0, Item::Kit), "attackers do not need one");
         g.ready();
@@ -1148,12 +1282,93 @@ mod tests {
         assert!(g.units[0].recoil.length() < 0.01);
     }
 
+    #[test]
+    fn weapons_keep_their_rounds_and_take_a_moment_to_draw() {
+        let mut g = quiet(5);
+        g.units[0].take(5);
+        let fire = Input { fire: true, ..Input::default() };
+        let swap = |s| Input { swap: Some(s), ..fire };
+        g.step(&fire);
+        assert_eq!(g.units[0].ammo(), Some(29));
+        let mut held = vec![];
+        for s in [Swap::Next, Swap::Next, Swap::Next, Swap::Back, Swap::Last, Swap::To(Slot::Side), Swap::Last] {
+            g.step(&swap(s));
+            held.push(g.units[0].slot);
+        }
+        use Slot::*;
+        assert_eq!(held, [Side, Knife, Main, Knife, Main, Side, Main]);
+        assert_eq!(g.units[0].ammo(), Some(29), "not ready to shoot yet");
+        for _ in 0..knife::DRAW {
+            g.step(&fire);
+        }
+        assert_eq!(g.units[0].ammo(), Some(28));
+        // Switching away leaves the magazine out.
+        g.step(&Input { reload: true, ..Input::default() });
+        for _ in 0..3 {
+            g.step(&Input { reload: true, ..Input::default() });
+        }
+        g.step(&Input { swap: Some(Swap::To(Knife)), ..Input::default() });
+        for _ in 0..HZ * 4 {
+            g.step(&Input::default());
+        }
+        g.step(&Input { swap: Some(Swap::Last), ..Input::default() });
+        assert!(g.units[0].ammo() < Some(30) && g.units[0].reload == 0);
+    }
+
+    #[test]
+    fn a_knife_kills_from_behind_and_hurts_from_the_front() {
+        for (facing, left) in [(0.0, 0.0), (std::f32::consts::PI, 55.0)] {
+            let mut g = quiet(6);
+            g.units[0].swap(Swap::To(Slot::Knife));
+            g.units[0].draw = 0;
+            let p = g.units[0].pos;
+            (g.units[TEAM].pos, g.units[TEAM].yaw) = (p - Vec3::Z * 3.0, facing);
+            g.slash(0);
+            assert_eq!(g.units[TEAM].hp, 100.0, "too far away");
+            (g.units[TEAM].pos, g.units[TEAM].armor) = (p - Vec3::Z * 1.5, 0.0);
+            assert!(g.aimed(0));
+            g.slash(0);
+            assert_eq!(g.units[TEAM].hp, left);
+            assert_eq!(g.units[TEAM].killer, (left == 0.0).then_some((0, KNIFE)));
+        }
+    }
+
+    #[test]
+    fn a_bot_without_rounds_goes_for_the_knife_up_close() {
+        let mut g = quiet(8);
+        let p = g.units[0].pos;
+        let bot = &mut g.units[TEAM];
+        (bot.pos, bot.yaw, bot.mind.think) = (p - Vec3::Z * 4.0, std::f32::consts::PI, 0);
+        bot.load(0);
+        for _ in 0..HZ * 4 {
+            g.step(&Input::default());
+        }
+        assert!(g.units[0].killer.is_some_and(|k| k.1 == KNIFE));
+        assert_eq!(g.units[TEAM].slot, Slot::Side, "back to the gun afterwards");
+    }
+
+    #[test]
+    fn only_the_dead_lose_their_guns() {
+        for dies in [true, false] {
+            let mut g = quiet(7);
+            g.units[0].take(1);
+            g.units[0].take(6);
+            if dies {
+                g.units[0].hp = 0.0;
+            }
+            g.begin_round();
+            let arms = g.units[0].guns.map(|g| g.map(|g| g.arm));
+            assert_eq!(arms, if dies { [None, Some(0)] } else { [Some(6), Some(1)] });
+            assert!(g.units[0].swap(Swap::To(Slot::Knife)));
+        }
+    }
+
     /// The player is steered like a bot. Prints how rounds end on each map.
     #[test]
     fn matches_finish_and_rounds_end_in_every_way() {
         for (k, map) in MAPS.iter().enumerate() {
             let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
-            let (mut sites, mut upstairs) = ([0; 2], 0);
+            let (mut sites, mut upstairs, mut slashes, mut stabbed) = ([0; 2], 0, 0, 0);
             for seed in 1..=12 {
                 let mut g = Raid::new(k, seed);
                 while g.stage != Stage::Done {
@@ -1174,6 +1389,10 @@ mod tests {
                                 by_attackers += (winner == g.attackers) as u32;
                                 rounds += 1;
                             }
+                            Event::Slash { .. } => slashes += 1,
+                            Event::Frag { victim, .. } => {
+                                stabbed += g.units[*victim].killer.is_some_and(|k| k.1 == KNIFE) as u32;
+                            }
                             Event::Planted { at } => sites[map.site_at(*at).unwrap()] += 1,
                             _ => {}
                         }
@@ -1185,7 +1404,7 @@ mod tests {
             }
             println!(
                 "{}: {rounds} rounds, {} s each, attackers win {by_attackers}; exploded/defused/time/all down {ends:?}; \
-                 planted at A/B {sites:?}; {} s on the upper floor per round",
+                 planted at A/B {sites:?}; {slashes} slashes, {stabbed} kills with them; {} s on the upper floor per round",
                 map.name, ticks / HZ / rounds, upstairs / HZ / rounds
             );
             assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");

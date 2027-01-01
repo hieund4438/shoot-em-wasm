@@ -7,6 +7,7 @@ pub use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 pub mod io;
+pub mod knife;
 pub mod lan;
 pub mod level;
 mod nav;
@@ -50,6 +51,32 @@ pub struct Input {
     pub auto_fire: bool,
     /// Held to plant or defuse the bomb.
     pub act: bool,
+    /// Change weapons, in the arena and the bomb mode.
+    pub swap: Option<Swap>,
+}
+
+/// Where weapons are carried.
+#[derive(Clone, Copy, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Slot {
+    /// The big gun. In the arena the only one.
+    Main,
+    #[default]
+    Side,
+    Knife,
+}
+
+impl Slot {
+    pub const ALL: [Slot; 3] = [Slot::Main, Slot::Side, Slot::Knife];
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Swap {
+    To(Slot),
+    /// The next one in the order of [`Slot`], and the one before.
+    Next,
+    Back,
+    /// The weapon held before this one.
+    Last,
 }
 
 /// One recorded tick of a run.
@@ -81,6 +108,8 @@ pub enum LoopEnd {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Event {
     Shot { from: Vec3, to: Vec3, ghost: bool },
+    /// A swing with the knife, whether it hits or not.
+    Slash { at: Vec3, ghost: bool },
     Hit { at: Vec3, ghost: bool },
     Blocked { at: Vec3, ghost: bool },
     Kill { at: Vec3, kind: Kind, ghost: bool },
@@ -88,6 +117,8 @@ pub enum Event {
     Hurt { from: Vec3 },
     Latched { at: Vec3 },
     Reload,
+    /// Another weapon is in hand.
+    Swap,
     Jump,
     LoopEnd(LoopEnd),
     LoopStart,

@@ -93,7 +93,7 @@ impl Raid {
         for (i, u) in self.units.iter().enumerate() {
             let seen = &mut units[renumber(me, i)];
             *seen = u.clone();
-            seen.killer = u.killer.map(|k| renumber(me, k));
+            seen.killer = u.killer.map(|(k, arm)| (renumber(me, k), arm));
         }
         Snapshot {
             map: self.map,
