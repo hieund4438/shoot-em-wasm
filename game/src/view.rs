@@ -435,7 +435,7 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
             Mode::Arena => std::mem::take(&mut g.io.events),
         };
         for e in &events {
-            g.tell_page(e);
+            g.hear(e);
         }
         events
     });
