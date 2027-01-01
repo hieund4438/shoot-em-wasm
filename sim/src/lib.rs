@@ -139,7 +139,10 @@ pub enum Event {
     Frag { killer: usize, victim: usize, xp: u32 },
     Orb,
     // Only in the bomb mode; fighters are numbered as above.
+    /// Everybody is back at the start, and the shop is open.
     RoundStart,
+    /// The shop is closed, and everybody can move.
+    Go,
     /// The bomb, ticking.
     Beep { at: Vec3 },
     Planted { at: Vec3 },

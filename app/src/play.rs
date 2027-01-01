@@ -288,6 +288,9 @@ fn round_over(app: App, won: bool) {
 
 fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
     let vol = ears::near(dist);
+    if let Some((line, wait)) = ears::announce(&event) {
+        sound::say(line, wait);
+    }
     match event {
         Event::Shot { gun, ghost, .. } if app.mode.get_untracked() != Mode::Loop => {
             if ghost { gunshot(app, gun, Some(dist), place) } else { gunshot(app, gun, None, HEAD) }
@@ -394,6 +397,7 @@ fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
             }
             tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, HEAD);
         }
+        Event::Go => {}
         Event::Beep { .. } => tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, place),
         Event::Planted { .. } => {
             sound::chime(&[988.0, 988.0, 1318.0], 130, 0.12, 0.2);
