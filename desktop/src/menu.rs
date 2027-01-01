@@ -83,6 +83,11 @@ impl Maker<'_> {
         to.spawn((Text::new(text), self.fonts.body(size), TextColor(colour)));
     }
 
+    /// Text beside other things in a row, always on one line.
+    fn label(&self, to: &mut Spawner, text: impl Into<String>) {
+        to.spawn((Text::new(text), TextLayout::no_wrap(), self.fonts.body(15.0), TextColor(INK)));
+    }
+
     fn title(&self, to: &mut Spawner, text: &str) {
         to.spawn((Text::new(text), self.fonts.head(60.0), TextColor(INK), LineHeight::RelativeToFont(1.0)));
     }
@@ -92,7 +97,8 @@ impl Maker<'_> {
             column_gap: px(8),
             row_gap: px(8),
             align_items: AlignItems::Center,
-            flex_wrap: FlexWrap::Wrap,
+            // All rows fit. If they may wrap, rounding at some window sizes moves the last button down.
+            flex_wrap: FlexWrap::NoWrap,
             ..default()
         })
         .with_children(fill);
@@ -114,7 +120,7 @@ impl Maker<'_> {
             b.insert(InteractionDisabled);
         }
         let font = if main { self.fonts.head(24.0) } else { self.fonts.body(15.0) };
-        b.with_child((Text::new(label), font, TextColor(INK), Pickable::IGNORE));
+        b.with_child((Text::new(label), TextLayout::no_wrap(), font, TextColor(INK), Pickable::IGNORE));
     }
 
     fn input(&self, to: &mut Spawner, field: Field, value: &str, most: usize, width: f32) {
@@ -234,7 +240,7 @@ fn build(cmd: &mut Commands, m: &Maker, look: &Look, session: &Session, settings
             }
         }
         m.row(p, |r| {
-            m.text(r, format!("Mouse speed {}%", look.sens), 15.0, INK);
+            m.label(r, format!("Mouse speed {}%", look.sens));
             m.button(r, Do::Sens(-10), "–", false, true);
             m.button(r, Do::Sens(10), "+", false, true);
             m.button(r, Do::Sound, if look.sound { "Sound: on" } else { "Sound: off" }, false, true);
@@ -261,14 +267,14 @@ fn home(p: &mut Spawner, m: &Maker, look: &Look, settings: &Settings) {
     m.button(p, Do::Solo, "Play alone with bots", true, true);
     m.text(p, "Play over your local network, together with browsers:", 16.0, INK);
     m.row(p, |r| {
-        m.text(r, "Your name", 15.0, INK);
+        m.label(r, "Your name");
         m.input(r, Field::Name, &settings.name, NAME, 230.0);
     });
     m.row(p, |r| {
         m.button(r, Do::Host, "Host a match on this computer", false, true);
     });
     m.row(p, |r| {
-        m.text(r, "Or join", 15.0, INK);
+        m.label(r, "Or join");
         m.input(r, Field::Address, &settings.address, 60, 230.0);
         m.button(r, Do::Join, "Join", false, true);
     });
