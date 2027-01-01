@@ -99,6 +99,15 @@ cargo test --release -p sim -p server -p desktop -- --nocapture
 
 Three of the tests let bots play the game and print the results, which helps with balancing: how many loops each wave takes, how long it takes to reach levels 5, 10, 15, 20 and 25, and how bomb-mode rounds end.
 
+## Releases
+
+GitHub Actions tests and builds every pull request, and the built downloads are attached to the run for a week. To publish a new version:
+
+1. Raise `version` in the `Cargo.toml` of all five crates, for example to `0.4.0`, and run `cargo check -p sim` so that `Cargo.lock` follows.
+2. Merge that into `main`.
+
+If `main` has a version without a tag yet, the [build workflow](.github/workflows/build.yml) tags it and publishes a release with `shoot-em-wasm.html` and `shoot-em-desktop.zip`. The notes are the text in [`.github/release-notes.md`](.github/release-notes.md), followed by the pull requests since the last version. They can be edited on GitHub afterwards.
+
 ## License
 
 [MIT](LICENSE). The fonts in `desktop/fonts/` are under the SIL Open Font License, which is included there.
