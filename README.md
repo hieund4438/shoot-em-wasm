@@ -1,6 +1,6 @@
 # Shoot 'em WASM
 
-A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). No server needed.
+A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). The menu and HUD around it use [Leptos](https://leptos.dev) 0.8. No server needed.
 
 ## Game modes
 
@@ -43,8 +43,9 @@ Then open the address that `http-server` prints.
 | `sim/` | All game rules, with no engine code. Fixed 60 ticks per second. |
 | `sim/src/io.rs` | Arena mode: map, bots, guns, EXP and levels |
 | `sim/src/lib.rs`, `sim/src/level.rs` | Time-loop mode, plus the movement shared by both modes |
-| `game/` | Bevy rendering, and the functions exported to the page |
-| `web/index.html` | Input, HUD, menus and sound |
+| `game/` | Bevy rendering |
+| `app/` | The page, in Leptos: menu, HUD, controls and sound. This is the crate that gets compiled to WebAssembly. |
+| `web/` | HTML with the loading screen, and the style sheet |
 
 ## Tests
 

@@ -7,6 +7,10 @@ license = "MIT"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+# Exports for browser tests.
+probe = ["game/probe"]
+
 [dependencies]
 game = { path = "../game" }
 js-sys = "0.3"

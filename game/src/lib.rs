@@ -2,7 +2,8 @@
 //! and the functions below; the rules live in the `sim` crate.
 
 mod guns;
-mod js;
+#[cfg(feature = "probe")]
+mod probe;
 mod view;
 mod view_io;
 
