@@ -4,6 +4,10 @@ version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
+[lib]
+name = "server"
+path = "src/lib.rs"
+
 [[bin]]
 name = "shoot-em-lan"
 path = "src/main.rs"

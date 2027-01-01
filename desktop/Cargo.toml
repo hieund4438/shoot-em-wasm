@@ -1,0 +1,24 @@
+[package]
+name = "desktop"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "shoot-em"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+  "multi_threaded", "x11", "keyboard", "mouse", "bevy_text", "bevy_ui", "bevy_ui_render", "bevy_ui_widgets",
+  "bevy_input_focus", "bevy_picking", "ui_picking", "system_clipboard",
+] }
+cpal = "0.17"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+game = { path = "../game" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+server = { path = "../server" }
+sim = { path = "../sim" }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

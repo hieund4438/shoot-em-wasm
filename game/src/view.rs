@@ -99,48 +99,40 @@ struct Fx {
     size: Vec3,
 }
 
-pub fn run(low: bool) {
-    App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        canvas: Some("#game".into()),
-                        fit_canvas_to_parent: true,
-                        prevent_default_event_handling: false,
-                        ..default()
-                    }),
-                    ..default()
-                })
-                .set(LogPlugin { level: bevy::log::Level::WARN, ..default() }),
+pub fn app(window: Window, low: bool) -> App {
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: Some(window), ..default() })
+            .set(LogPlugin { level: bevy::log::Level::WARN, ..default() }),
+    )
+    .insert_resource(WinitSettings {
+        focused_mode: UpdateMode::Continuous,
+        unfocused_mode: UpdateMode::Continuous,
+    })
+    .insert_resource(ClearColor(SKY))
+    .insert_resource(DirectionalLightShadowMap { size: 2048 })
+    .insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.95, 0.84, 0.95),
+        brightness: 1500.0,
+        ..default()
+    })
+    .insert_resource(Low(low))
+    .init_resource::<Clock>()
+    .add_systems(Startup, setup)
+    .add_systems(
+        Update,
+        (
+            advance,
+            (camera, gun, sky, roots, fx, spin),
+            (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
+            (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
+            view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
+            view_raid::bomb.run_if(|| with(|g| g.mode == Mode::Raid)),
         )
-        .insert_resource(WinitSettings {
-            focused_mode: UpdateMode::Continuous,
-            unfocused_mode: UpdateMode::Continuous,
-        })
-        .insert_resource(ClearColor(SKY))
-        .insert_resource(DirectionalLightShadowMap { size: 2048 })
-        .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.95, 0.84, 0.95),
-            brightness: 1500.0,
-            ..default()
-        })
-        .insert_resource(Low(low))
-        .init_resource::<Clock>()
-        .add_systems(Startup, setup)
-        .add_systems(
-            Update,
-            (
-                advance,
-                (camera, gun, sky, roots, fx, spin),
-                (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
-                (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
-                view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
-                view_raid::bomb.run_if(|| with(|g| g.mode == Mode::Raid)),
-            )
-                .chain(),
-        )
-        .run();
+            .chain(),
+    );
+    app
 }
 
 fn setup(
