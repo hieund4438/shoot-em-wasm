@@ -7,7 +7,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::channel,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use bevy::prelude::Resource;
@@ -15,7 +15,7 @@ use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use game::ears::{self, Filter, HEAD, Place, Sound, Source, Wave};
+use game::ears::{self, Filter, HEAD, Line, Place, Sound, Source, Wave};
 
 use crate::hrtf::{Ears, RATE};
 
@@ -107,6 +107,9 @@ impl Part {
 /// Sounds that belong together, from one place.
 struct Voice {
     parts: Vec<Part>,
+    /// A recording that goes with them, and what fits it to the mix.
+    speech: std::vec::IntoIter<f32>,
+    fit: Fit,
     /// Seconds since it began; negative while it waits.
     age: f32,
     len: f32,
@@ -122,6 +125,8 @@ impl Voice {
         let (through, highest) = place.muffle();
         Self {
             parts: sounds.iter().copied().map(Part::new).collect(),
+            speech: vec![].into_iter(),
+            fit: Fit::default(),
             age: -delay,
             len: sounds.iter().map(|s| s.len).fold(0.0, f32::max),
             through,
@@ -136,7 +141,11 @@ impl Voice {
         if self.age < 0.0 {
             return [0.0; 2];
         }
-        let mut x = self.parts.iter_mut().map(|p| p.next(self.age)).sum::<f32>() * self.through;
+        let mut x = self.parts.iter_mut().map(|p| p.next(self.age)).sum::<f32>();
+        if self.speech.len() > 0 {
+            x += self.fit.next(Line::RATE as f32 / RATE, || [self.speech.next().unwrap_or(0.0); 2])[0];
+        }
+        x *= self.through;
         if let Some(wall) = &mut self.wall {
             x = wall.next(x);
         }
@@ -153,6 +162,8 @@ type Voices = Arc<Mutex<Vec<Voice>>>;
 pub struct Synth {
     voices: Voices,
     on: AtomicBool,
+    /// When the announcer is done with the last line.
+    said: Mutex<Instant>,
 }
 
 impl Synth {
@@ -169,7 +180,7 @@ impl Synth {
                 std::thread::sleep(Duration::from_secs(2));
             }
         });
-        Self { voices, on: AtomicBool::new(on) }
+        Self { voices, on: AtomicBool::new(on), said: Mutex::new(Instant::now()) }
     }
 
     pub fn enable(&self, on: bool) {
@@ -180,12 +191,30 @@ impl Synth {
         if !self.on.load(Ordering::Relaxed) {
             return;
         }
-        let voice = Voice::new(sounds, place, delay);
+        self.add(Voice::new(sounds, place, delay));
+    }
+
+    fn add(&self, voice: Voice) {
         let mut voices = self.voices.lock().unwrap_or_else(PoisonError::into_inner);
         // Without a device nobody takes them away.
         if voices.len() < MOST {
             voices.push(voice);
         }
+    }
+
+    /// Let the announcer speak, in `wait` seconds or once the last line is over.
+    pub fn say(&self, line: Line, wait: f32) {
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        let samples = line.samples();
+        let len = samples.len() as f32 / Line::RATE as f32;
+        let now = Instant::now();
+        let mut said = self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = (*said).max(now + Duration::from_secs_f32(wait));
+        *said = start + Duration::from_secs_f32(len);
+        let delay = (start - now).as_secs_f32();
+        self.add(Voice { speech: samples.into_iter(), len, ..Voice::new(&[], HEAD, delay) });
     }
 
     /// Play sounds that belong together from one place.
@@ -303,7 +332,7 @@ mod tests {
     }
 
     fn render(make: impl FnOnce(&Synth), seconds: f32) -> Vec<[f32; 2]> {
-        let synth = Synth { voices: Voices::default(), on: AtomicBool::new(true) };
+        let synth = Synth { voices: Voices::default(), on: AtomicBool::new(true), said: Mutex::new(Instant::now()) };
         make(&synth);
         let mut voices = synth.voices.lock().unwrap();
         (0..(seconds * RATE) as usize).map(|_| mix(&mut voices)).collect()
@@ -355,6 +384,25 @@ mod tests {
         };
         let (low, high) = (heard(1.0, Filter::Low) / heard(0.0, Filter::Low), heard(1.0, Filter::High) / heard(0.0, Filter::High));
         assert!(low < 0.3 && high < low / 3.0, "{low} {high}");
+    }
+
+    #[test]
+    fn the_announcer_says_one_line_after_the_other() {
+        let quiet = |s: &[[f32; 2]]| loudest(s, 0) < 1e-4;
+        let s = render(
+            |s| {
+                s.say(Line::Defused, 0.3);
+                s.say(Line::DefendersWin, 0.6);
+            },
+            4.0,
+        );
+        let at = |t: f32| (t * RATE) as usize;
+        let first = Line::Defused.samples().len() as f32 / Line::RATE as f32;
+        let both = first + Line::DefendersWin.samples().len() as f32 / Line::RATE as f32;
+        assert!(quiet(&s[..at(0.29)]) && quiet(&s[at(0.31 + both)..]));
+        for t in [0.3 + first / 2.0, 0.3 + (first + both) / 2.0] {
+            assert!(loudest(&s[at(t - 0.2)..at(t + 0.2)], 1) > 0.05);
+        }
     }
 
     /// Prints how loud things are next to each other.

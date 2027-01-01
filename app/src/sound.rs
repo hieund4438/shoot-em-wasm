@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, time::Duration};
 
-use game::ears::{self, Filter, HEAD, Place, Sound, Source, Wave};
+use game::ears::{self, Filter, HEAD, Line, Place, Sound, Source, Wave};
 use leptos::prelude::set_timeout;
 use wasm_bindgen::JsValue;
 use web_sys::{
@@ -17,6 +17,8 @@ struct Synth {
     middle: GainNode,
     hiss: AudioBuffer,
     on: bool,
+    /// When the announcer is done with the last line.
+    said: f64,
 }
 
 thread_local!(static SYNTH: RefCell<Option<Synth>> = const { RefCell::new(None) });
@@ -47,7 +49,7 @@ impl Synth {
         let hiss = ac.create_buffer(1, rate as u32, rate)?;
         let samples: Vec<f32> = (0..rate as u32).map(|_| js_sys::Math::random() as f32 * 2.0 - 1.0).collect();
         hiss.copy_to_channel(&samples, 0)?;
-        let synth = Self { ac, bus, middle, hiss, on: false };
+        let synth = Self { ac, bus, middle, hiss, on: false, said: 0.0 };
         // Browsers load what they need for this only once it is used, so do not wait for the first sound.
         synth.around(Place { toward: sim::Vec3::Z, ..HEAD })?;
         Ok(synth)
@@ -83,6 +85,18 @@ impl Synth {
         let wall = self.filter(BiquadFilterType::Lowpass, highest)?;
         wall.connect_with_audio_node(&around)?;
         Ok((wall.into(), vol))
+    }
+
+    fn say(&mut self, line: Line, wait: f32) -> Result<(), JsValue> {
+        let samples = line.samples();
+        let voice = self.ac.create_buffer(1, samples.len() as u32, Line::RATE as f32)?;
+        voice.copy_to_channel(&samples, 0)?;
+        let start = self.said.max(self.ac.current_time() + wait as f64);
+        self.said = start + voice.duration();
+        let n = self.ac.create_buffer_source()?;
+        n.set_buffer(Some(&voice));
+        n.connect_with_audio_node(&self.middle)?;
+        n.start_with_when(start)
     }
 
     fn play(&self, sounds: &[Sound], place: Place) -> Result<(), JsValue> {
@@ -130,6 +144,15 @@ pub fn play(sounds: &[Sound], place: Place) {
     SYNTH.with_borrow(|s| {
         if let Some(s) = s.as_ref().filter(|s| s.on) {
             let _ = s.play(sounds, place);
+        }
+    });
+}
+
+/// Let the announcer speak, in `wait` seconds or once the last line is over.
+pub fn say(line: Line, wait: f32) {
+    SYNTH.with_borrow_mut(|s| {
+        if let Some(s) = s.as_mut().filter(|s| s.on) {
+            let _ = s.say(line, wait);
         }
     });
 }

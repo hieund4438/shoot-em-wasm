@@ -1,6 +1,6 @@
 //! What things sound like, the same in the page and the desktop app. Both only have to play it.
 
-use sim::{Vec3, io::GUNS, raid::TEAM};
+use sim::{Event, Vec3, io::GUNS, raid::TEAM};
 
 use crate::{Mode, with};
 
@@ -138,9 +138,71 @@ pub fn step(who: usize, at: Vec3, loud: f32, dist: f32) -> Option<[Sound; 3]> {
     })
 }
 
+/// What the announcer of the bomb mode says. The recordings are in `game/voice`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Line {
+    Go,
+    Planted,
+    Defused,
+    AttackersWin,
+    DefendersWin,
+}
+
+impl Line {
+    /// Samples a second in a recording.
+    pub const RATE: u32 = 12_000;
+
+    pub fn samples(self) -> Vec<f32> {
+        let coded: &[u8] = match self {
+            Line::Go => include_bytes!("../voice/go.ulaw"),
+            Line::Planted => include_bytes!("../voice/planted.ulaw"),
+            Line::Defused => include_bytes!("../voice/defused.ulaw"),
+            Line::AttackersWin => include_bytes!("../voice/attackers.ulaw"),
+            Line::DefendersWin => include_bytes!("../voice/defenders.ulaw"),
+        };
+        coded.iter().map(|&b| 0.5 * mu_law(b)).collect()
+    }
+}
+
+/// The sample from -1 to 1 that a byte stands for in G.711.
+fn mu_law(byte: u8) -> f32 {
+    let b = !byte;
+    let size = ((((b & 15) as i32) << 3) + 132 << (b >> 4 & 7)) - 132;
+    (if b & 128 == 0 { size } else { -size }) as f32 / 32768.0
+}
+
+/// What the announcer says about an event, and how many seconds later at the earliest. Lines never overlap.
+pub fn announce(e: &Event) -> Option<(Line, f32)> {
+    Some(match e {
+        Event::Go => (Line::Go, 0.0),
+        // After the sound that goes with it.
+        Event::Planted { .. } => (Line::Planted, 0.45),
+        Event::Defused { .. } => (Line::Defused, 0.3),
+        Event::RoundOver { won } => {
+            let attackers = with(|g| g.raid.attacking(0)) == *won;
+            (if attackers { Line::AttackersWin } else { Line::DefendersWin }, 0.6)
+        }
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recordings_are_speech_and_not_noise() {
+        assert_eq!((mu_law(0xff), mu_law(0x7f)), (0.0, 0.0));
+        assert!((mu_law(0x80) - 0.98).abs() < 0.01 && (mu_law(0x00) + 0.98).abs() < 0.01);
+        for line in [Line::Go, Line::Planted, Line::Defused, Line::AttackersWin, Line::DefendersWin] {
+            let s = line.samples();
+            let seconds = s.len() as f32 / Line::RATE as f32;
+            assert!((0.6..2.0).contains(&seconds), "{line:?} takes {seconds} s");
+            // Wrongly decoded samples would jump around.
+            let (size, jumps) = (s.iter().map(|x| x * x).sum::<f32>(), s.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>());
+            assert!(size > 10.0 && jumps < size, "{line:?}: {size} {jumps}");
+        }
+    }
 
     #[test]
     fn guns_can_be_told_apart() {

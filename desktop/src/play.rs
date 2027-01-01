@@ -88,6 +88,9 @@ pub fn listen(time: Res<Time>, mut show: ResMut<Show>, mut session: ResMut<Sessi
     let (mut own_shots, mut other_shots) = (0, 0);
     for Heard { event, place, bearing, dist } in game::with(|g| std::mem::take(&mut g.heard)) {
         let vol = ears::near(dist);
+        if let Some((line, wait)) = ears::announce(&event) {
+            synth.say(line, wait);
+        }
         match event {
             Event::Shot { gun, ghost: true, .. } => {
                 other_shots += 1;

@@ -761,7 +761,10 @@ impl Raid {
             return;
         }
         match self.stage {
-            Stage::Buy => (self.stage, self.left) = (Stage::Live, LIVE),
+            Stage::Buy => {
+                (self.stage, self.left) = (Stage::Live, LIVE);
+                self.tell(To::All, Event::Go);
+            }
             Stage::Live => self.end_round(1 - self.attackers, Why::TimeUp),
             Stage::Over if self.score.contains(&GOAL) => {
                 self.stage = Stage::Done;
@@ -1355,6 +1358,7 @@ mod tests {
         g.ready();
         g.step(&Input::default());
         assert_eq!(g.stage, Stage::Live);
+        assert!(g.events.iter().any(|(_, e)| matches!(e, Event::Go)));
         assert!(!g.buy(0, Item::Arm(5)));
     }
 
