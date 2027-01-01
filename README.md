@@ -28,7 +28,7 @@ Get `shoot-em-wasm.html` from the [latest release](https://github.com/hieund4438
 
 ## Desktop app
 
-`shoot-em.exe` is a native Windows program that plays the bomb mode, alone with bots or over a local network. The other two modes are only in the browser so far.
+`shoot-em.exe`, in `shoot-em-desktop.zip` of the [latest release](https://github.com/hieund4438/shoot-em-wasm/releases/latest), is a native Windows program that plays the bomb mode, alone with bots or over a local network. The other two modes are only in the browser so far.
 
 - **Host a match on this computer** starts a match and shows its address. Others join from the desktop app or open the address in a browser.
 - To join, type the address that the host sees, such as `192.168.1.5:8080`, and choose **Join**. A server started with `shoot-em-lan` works too.
