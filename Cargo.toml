@@ -1,5 +1,5 @@
 [workspace]
-members = ["sim", "game"]
+members = ["sim", "game", "app"]
 resolver = "2"
 
 [profile.release]
