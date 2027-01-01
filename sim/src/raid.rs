@@ -1,0 +1,1042 @@
+//! Bomb mode: five against five over several rounds. Attackers plant a bomb at one of two sites and
+//! guard it until it goes off; defenders stop them or defuse it. Money buys guns between rounds.
+
+use crate::{
+    Body, DT, EYE, Event, HZ, Input, Kind, Solid, Vec2, Vec3, dir,
+    io::{Grid, Gun, HALF, PARTS, Rng, gun},
+    ray_sphere, wall_dist, wrap, yaw_of,
+};
+
+pub const TEAM: usize = 5;
+pub const UNITS: usize = TEAM * 2;
+/// Rounds needed to win.
+pub const GOAL: u32 = 6;
+/// The sides swap after this many rounds.
+pub const HALF_TIME: u32 = 5;
+pub const FUSE: u32 = HZ * 35;
+const BUY: u32 = HZ * 15;
+const LIVE: u32 = HZ * 90;
+const OVER: u32 = HZ * 4;
+const PLANT: u32 = HZ * 3;
+const DEFUSE: u32 = HZ * 7;
+const PURSE: u32 = 800;
+const MOST: u32 = 12_000;
+pub const KILL: u32 = 300;
+const SPEED: f32 = 6.2;
+const HEAD: f32 = 4.0;
+/// Share of the damage that gets through armor.
+const ARMOR: f32 = 0.75;
+/// Bots hurt the player less than each other: this is meant to be a relaxed game.
+const MERCY: f32 = 0.8;
+const REACH: f32 = 1.8;
+const BLAST: f32 = 16.0;
+
+/// Centres of the two bomb sites, A and B.
+pub const SITES: [Vec3; 2] = [Vec3::new(22.0, 0.0, -16.0), Vec3::new(-22.0, 0.0, -16.0)];
+/// Half the side of a site.
+pub const SITE: f32 = 4.5;
+
+pub struct Arm {
+    pub gun: Gun,
+    /// Which of `io::GUNS` it looks and sounds like.
+    pub model: usize,
+    pub price: u32,
+    /// Radians the barrel climbs per shot.
+    pub kick: f32,
+    /// Running speed with it.
+    pub pace: f32,
+}
+
+const fn arm(gun: Gun, model: usize, price: u32, kick: f32, pace: f32) -> Arm {
+    Arm { gun, model, price, kick, pace }
+}
+
+/// The first one is free.
+pub const ARMS: [Arm; 8] = [
+    arm(gun("Glock 17", 22.0, 1, 10, 17, 120, 0.007, 50.0), 0, 0, 0.011, 1.0),
+    arm(gun("Desert Eagle", 48.0, 1, 18, 7, 130, 0.006, 60.0), 1, 700, 0.036, 0.97),
+    arm(gun("Uzi", 20.0, 1, 5, 32, 130, 0.020, 38.0), 2, 1000, 0.011, 1.0),
+    arm(gun("Remington 870", 15.0, 9, 50, 6, 170, 0.055, 24.0), 4, 1300, 0.040, 0.92),
+    arm(gun("MP5", 25.0, 1, 5, 30, 140, 0.011, 48.0), 3, 1500, 0.010, 0.98),
+    arm(gun("AK-47", 36.0, 1, 6, 30, 145, 0.006, 80.0), 5, 2700, 0.017, 0.90),
+    arm(gun("M4A1", 31.0, 1, 5, 30, 150, 0.005, 80.0), 6, 2900, 0.013, 0.91),
+    arm(gun("SCAR-H", 55.0, 1, 9, 20, 160, 0.003, 90.0), 9, 3900, 0.024, 0.87),
+];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Item {
+    Arm(usize),
+    Armor,
+    Kit,
+}
+
+/// Everything in the shop.
+pub const SHOP: [Item; 9] = [
+    Item::Arm(1), Item::Arm(2), Item::Arm(3), Item::Arm(4), Item::Arm(5), Item::Arm(6), Item::Arm(7),
+    Item::Armor, Item::Kit,
+];
+
+impl Item {
+    pub fn name(self) -> &'static str {
+        match self {
+            Item::Arm(a) => ARMS[a].gun.name,
+            Item::Armor => "Body armor",
+            Item::Kit => "Defuse kit",
+        }
+    }
+
+    pub fn price(self) -> u32 {
+        match self {
+            Item::Arm(a) => ARMS[a].price,
+            Item::Armor => 650,
+            Item::Kit => 400,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Stage {
+    /// Nobody can move yet and the shop is open.
+    Buy,
+    Live,
+    /// The round is decided.
+    Over,
+    /// So is the match.
+    Done,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Bomb {
+    Carried(usize),
+    Dropped(Vec3),
+    Planted { at: Vec3, left: u32 },
+    Defused(Vec3),
+    Exploded(Vec3),
+}
+
+/// How a round was decided.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Why {
+    Exploded,
+    Defused,
+    TimeUp,
+    AllDown,
+}
+
+/// Boxes as (centre x, centre z, half x, half z, height). Attackers start at +z, defenders at -z.
+pub fn solids() -> Vec<Solid> {
+    [
+        // the two blocks between the lanes and the middle
+        (-16.0, 14.0, 7.0, 8.0, 5.0),
+        (16.0, 14.0, 7.0, 8.0, 5.0),
+        // gates
+        (-5.5, 3.0, 3.5, 0.5, 4.0),
+        (5.5, 3.0, 3.5, 0.5, 4.0),
+        (-32.0, 0.0, 4.0, 0.75, 4.0),
+        (26.0, 0.0, 3.0, 0.75, 4.0),
+        (-18.0, -3.0, 5.0, 0.75, 4.0),
+        (18.0, -3.0, 5.0, 0.75, 4.0),
+        // between the middle and the sites
+        (-11.0, -18.0, 2.0, 7.0, 5.0),
+        (11.0, -18.0, 2.0, 7.0, 5.0),
+        // middle
+        (0.0, -12.0, 2.5, 2.0, 2.7),
+        (4.0, 13.0, 1.5, 1.5, 1.1),
+        (-5.0, 20.0, 1.5, 1.5, 2.7),
+        (-3.5, -4.0, 1.0, 1.0, 1.1),
+        (0.0, -25.0, 3.0, 0.5, 1.2),
+        // site A
+        (18.0, -12.5, 1.5, 1.0, 1.1),
+        (27.0, -19.5, 1.5, 1.5, 2.7),
+        (29.0, -11.0, 2.0, 0.5, 1.2),
+        (21.0, -23.5, 3.0, 1.0, 2.7),
+        // site B
+        (-26.5, -11.5, 1.5, 1.5, 2.7),
+        (-17.0, -20.5, 1.0, 1.5, 1.1),
+        (-30.0, -18.0, 0.5, 3.0, 1.2),
+        (-23.0, -24.0, 3.0, 1.0, 2.7),
+        // lanes
+        (30.0, 13.0, 1.2, 1.2, 1.1),
+        (26.0, 20.0, 1.5, 2.5, 2.7),
+        (33.0, 5.0, 1.0, 1.0, 1.1),
+        (-31.0, 11.0, 1.5, 1.5, 1.1),
+        (-26.0, 19.0, 1.5, 2.5, 2.7),
+        (-25.0, 5.0, 1.0, 1.0, 1.1),
+    ]
+    .into_iter()
+    .map(|(x, z, hx, hz, h): (f32, f32, f32, f32, f32)| Solid {
+        min: Vec3::new(x - hx, 0.0, z - hz),
+        max: Vec3::new(x + hx, h, z + hz),
+    })
+    .collect()
+}
+
+/// Ways towards each site, for the attacking bots.
+const ROUTES: [[Vec3; 2]; 2] = [
+    [Vec3::new(32.0, 0.0, 1.0), Vec3::new(11.0, 0.0, -7.0)],
+    [Vec3::new(-25.5, 0.0, 1.0), Vec3::new(-11.0, 0.0, -7.0)],
+];
+/// Where defending bots wait, by site, then in the middle.
+const POSTS: [[Vec3; 3]; 3] = [
+    [Vec3::new(30.0, 0.0, -21.0), Vec3::new(16.0, 0.0, -19.0), Vec3::new(24.0, 0.0, -9.0)],
+    [Vec3::new(-32.0, 0.0, -21.0), Vec3::new(-15.0, 0.0, -17.0), Vec3::new(-23.0, 0.0, -9.0)],
+    [Vec3::new(0.0, 0.0, -17.0), Vec3::new(5.0, 0.0, -14.0), Vec3::new(-5.0, 0.0, -14.0)],
+];
+
+fn flat(a: Vec3, b: Vec3) -> f32 {
+    Vec2::new(a.x - b.x, a.z - b.z).length()
+}
+
+/// The site around `p`, if any.
+pub fn site_at(p: Vec3) -> Option<usize> {
+    SITES.iter().position(|s| (p.x - s.x).abs() < SITE && (p.z - s.z).abs() < SITE)
+}
+
+/// Ticks between two beeps with `left` ticks on the fuse.
+pub fn beep_gap(left: u32) -> u32 {
+    (left / 12).clamp(8, HZ)
+}
+
+#[derive(Clone, Default)]
+struct Mind {
+    path: Vec<Vec3>,
+    goal: Option<Vec3>,
+    target: Option<usize>,
+    seen: u32,
+    think: u32,
+    strafe: f32,
+    skill: f32,
+    phase: f32,
+    stuck: u32,
+    /// Point to pass before going for the site.
+    via: Option<Vec3>,
+    /// Ticks to hang back at the start of a round.
+    wait: u32,
+    post: usize,
+}
+
+#[derive(Clone, Default)]
+pub struct Unit {
+    pub pos: Vec3,
+    pub prev: Vec3,
+    pub vel: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub hp: f32,
+    pub armor: f32,
+    pub kit: bool,
+    /// Index in [`ARMS`].
+    pub arm: usize,
+    pub ammo: u32,
+    pub reload: u32,
+    pub money: u32,
+    pub kills: u32,
+    pub deaths: u32,
+    pub hit_at: u32,
+    /// How far recoil has pushed the aim: right-to-left and up, in radians.
+    pub recoil: Vec2,
+    /// Ticks spent on planting or defusing.
+    pub work: u32,
+    /// Shots in the current spray.
+    spray: f32,
+    grounded: bool,
+    cool: u32,
+    last_hurt: u32,
+    hurt_by: Option<usize>,
+    mind: Mind,
+}
+
+impl Unit {
+    pub fn eye(&self) -> Vec3 {
+        self.pos + Vec3::Y * EYE
+    }
+
+    pub fn alive(&self) -> bool {
+        self.hp > 0.0
+    }
+
+    pub fn arm(&self) -> &'static Arm {
+        &ARMS[self.arm]
+    }
+
+    /// Where a shot goes now, recoil included, as yaw and pitch.
+    pub fn aim(&self) -> (f32, f32) {
+        (self.yaw + self.recoil.x, (self.pitch + self.recoil.y).min(1.5))
+    }
+
+    fn take(&mut self, arm: usize) {
+        self.arm = arm;
+        (self.ammo, self.reload) = (ARMS[arm].gun.mag, 0);
+    }
+}
+
+/// The player is unit 0, on team 0.
+pub struct Raid {
+    pub tick: u32,
+    pub units: Vec<Unit>,
+    pub solids: Vec<Solid>,
+    pub events: Vec<Event>,
+    pub stage: Stage,
+    /// Ticks until the stage ends.
+    pub left: u32,
+    pub round: u32,
+    pub score: [u32; 2],
+    /// The team attacking in this half.
+    pub attackers: usize,
+    pub bomb: Bomb,
+    /// How the last round ended, and who won it.
+    pub last: Option<(usize, Why)>,
+    /// Who last killed the player.
+    pub killer: usize,
+    losses: [u32; 2],
+    site: usize,
+    /// Site the defenders know to be under attack.
+    alarm: Option<usize>,
+    grid: Grid,
+    rng: Rng,
+}
+
+pub fn team(i: usize) -> usize {
+    i / TEAM
+}
+
+impl Raid {
+    pub fn new(seed: u32) -> Self {
+        let solids = solids();
+        let mut g = Raid {
+            tick: 0,
+            units: vec![Unit::default(); UNITS],
+            grid: Grid::new(&solids),
+            solids,
+            events: vec![],
+            stage: Stage::Buy,
+            left: BUY,
+            round: 0,
+            score: [0; 2],
+            attackers: 0,
+            bomb: Bomb::Carried(0),
+            last: None,
+            killer: 0,
+            losses: [0; 2],
+            site: 0,
+            alarm: None,
+            rng: Rng(seed.wrapping_mul(2654435761) | 1),
+        };
+        for u in &mut g.units {
+            u.money = PURSE;
+            u.mind.skill = g.rng.unit();
+            u.mind.phase = g.rng.unit() * 50.0;
+        }
+        g.begin_round();
+        g
+    }
+
+    pub fn attacking(&self, i: usize) -> bool {
+        team(i) == self.attackers
+    }
+
+    pub fn alive(&self, side: usize) -> usize {
+        self.units[side * TEAM..][..TEAM].iter().filter(|u| u.alive()).count()
+    }
+
+    /// Whose eyes the player sees through: their own, or a living teammate's after going down.
+    pub fn watched(&self) -> usize {
+        (0..TEAM).find(|&i| self.units[i].alive()).unwrap_or(0)
+    }
+
+    // ---- rounds and money ----
+
+    fn begin_round(&mut self) {
+        if self.round == HALF_TIME {
+            self.attackers = 1 - self.attackers;
+            self.losses = [0; 2];
+        }
+        for i in 0..UNITS {
+            let attacking = self.attacking(i);
+            let new_half = self.round == HALF_TIME;
+            let (skill, phase) = (self.units[i].mind.skill, self.units[i].mind.phase);
+            let u = &mut self.units[i];
+            if new_half {
+                u.money = PURSE;
+            }
+            if new_half || !u.alive() {
+                (u.arm, u.armor, u.kit) = (0, 0.0, false);
+            }
+            let z = if attacking { 31.5 } else { -31.5 };
+            u.pos = Vec3::new((i % TEAM) as f32 * 2.4 - 4.8, 0.0, z);
+            u.prev = u.pos;
+            u.vel = Vec3::ZERO;
+            (u.yaw, u.pitch) = (if attacking { 0.0 } else { std::f32::consts::PI }, 0.0);
+            (u.hp, u.recoil, u.work, u.spray, u.cool) = (100.0, Vec2::ZERO, 0, 0.0, 0);
+            (u.hurt_by, u.grounded) = (None, true);
+            u.take(u.arm);
+            u.mind = Mind { skill, phase, ..Mind::default() };
+        }
+        self.site = self.rng.below(2);
+        self.alarm = None;
+        for i in 0..UNITS {
+            let (way, wait) = (self.rng.below(2), self.rng.below(HZ as usize * 5) as u32);
+            self.units[i].mind.post = self.rng.below(3);
+            if self.attacking(i) {
+                self.units[i].mind.via = Some(ROUTES[self.site][way]);
+                self.units[i].mind.wait = wait;
+            }
+            if i > 0 {
+                self.shop_for(i);
+            }
+        }
+        self.bomb = Bomb::Carried(self.attackers * TEAM + self.rng.below(TEAM));
+        self.round += 1;
+        (self.stage, self.left) = (Stage::Buy, BUY);
+        self.events.push(Event::RoundStart);
+    }
+
+    /// Whether unit `i` may and can buy this now.
+    pub fn can_buy(&self, i: usize, item: Item) -> bool {
+        let u = &self.units[i];
+        let useful = match item {
+            Item::Arm(a) => u.arm != a,
+            Item::Armor => u.armor < 100.0,
+            Item::Kit => !u.kit && !self.attacking(i),
+        };
+        self.stage == Stage::Buy && useful && u.money >= item.price()
+    }
+
+    pub fn buy(&mut self, i: usize, item: Item) -> bool {
+        if !self.can_buy(i, item) {
+            return false;
+        }
+        let u = &mut self.units[i];
+        u.money -= item.price();
+        match item {
+            Item::Arm(a) => u.take(a),
+            Item::Armor => u.armor = 100.0,
+            Item::Kit => u.kit = true,
+        }
+        true
+    }
+
+    /// The player is done shopping.
+    pub fn ready(&mut self) {
+        if self.stage == Stage::Buy {
+            self.left = 1;
+        }
+    }
+
+    fn shop_for(&mut self, i: usize) {
+        let money = self.units[i].money;
+        if self.units[i].arm < 5 {
+            // The dearest gun that leaves something for armor, or now and then a cheaper one.
+            let spare = money.saturating_sub(if money > 3000 { 650 } else { 0 });
+            let can: Vec<usize> = (1..ARMS.len()).filter(|&a| ARMS[a].price <= spare).collect();
+            if let Some(&best) = can.last() {
+                let pick = if self.rng.unit() < 0.6 { best } else { can[can.len() - 1 - self.rng.below(can.len().min(3))] };
+                // Early on, saving for a rifle can be the better plan.
+                if pick > self.units[i].arm && (pick >= 4 || self.rng.unit() < 0.5) {
+                    self.buy(i, Item::Arm(pick));
+                }
+            }
+        }
+        self.buy(i, Item::Armor);
+        if self.units[i].money > 1000 {
+            self.buy(i, Item::Kit);
+        }
+    }
+
+    fn pay(&mut self, i: usize, sum: u32) {
+        let u = &mut self.units[i];
+        u.money = (u.money + sum).min(MOST);
+    }
+
+    fn end_round(&mut self, winner: usize, why: Why) {
+        if self.stage != Stage::Live {
+            return;
+        }
+        self.last = Some((winner, why));
+        self.score[winner] += 1;
+        let loser = 1 - winner;
+        let comfort = 1400 + 500 * self.losses[loser].min(3);
+        self.losses[loser] += 1;
+        self.losses[winner] = 0;
+        for i in 0..UNITS {
+            self.pay(i, if team(i) == winner { 3000 } else { comfort });
+        }
+        (self.stage, self.left) = (Stage::Over, OVER);
+        self.events.push(Event::RoundOver { won: winner == 0 });
+    }
+
+    // ---- one tick ----
+
+    pub fn step(&mut self, input: &Input) {
+        if self.stage == Stage::Done {
+            return;
+        }
+        self.tick += 1;
+        for i in 0..UNITS {
+            self.units[i].prev = self.units[i].pos;
+            if !self.units[i].alive() {
+                continue;
+            }
+            let mut cmd = if i == 0 { *input } else { self.think(i) };
+            if self.stage == Stage::Buy {
+                cmd = Input { yaw: cmd.yaw, pitch: cmd.pitch, ..Input::default() };
+            }
+            self.act(i, &cmd);
+        }
+        self.bomb_ticks();
+        if self.stage == Stage::Live {
+            let defenders = 1 - self.attackers;
+            let planted = matches!(self.bomb, Bomb::Planted { .. });
+            if self.alive(defenders) == 0 {
+                self.end_round(self.attackers, Why::AllDown);
+            } else if self.alive(self.attackers) == 0 && !planted {
+                self.end_round(defenders, Why::AllDown);
+            }
+        }
+        // Once the bomb is planted only its own clock counts.
+        if self.stage == Stage::Live && matches!(self.bomb, Bomb::Planted { .. }) {
+            return;
+        }
+        self.left -= 1;
+        if self.left > 0 {
+            return;
+        }
+        match self.stage {
+            Stage::Buy => (self.stage, self.left) = (Stage::Live, LIVE),
+            Stage::Live => self.end_round(1 - self.attackers, Why::TimeUp),
+            Stage::Over if self.score.contains(&GOAL) => {
+                self.stage = Stage::Done;
+                self.events.push(Event::MatchOver);
+            }
+            Stage::Over => self.begin_round(),
+            Stage::Done => {}
+        }
+    }
+
+    fn bomb_ticks(&mut self) {
+        match self.bomb {
+            Bomb::Carried(i) if !self.units[i].alive() => {
+                let p = self.units[i].pos;
+                self.bomb = Bomb::Dropped(p.with_y(0.0));
+            }
+            Bomb::Dropped(p) => {
+                let near = |i: &usize| self.attacking(*i) && self.units[*i].alive() && flat(self.units[*i].pos, p) < 1.2;
+                if let Some(i) = (0..UNITS).find(near) {
+                    self.bomb = Bomb::Carried(i);
+                }
+            }
+            Bomb::Planted { at, left } => {
+                let left = left - 1;
+                self.bomb = Bomb::Planted { at, left };
+                if left.is_multiple_of(beep_gap(left)) {
+                    self.events.push(Event::Beep { at });
+                }
+                if left == 0 {
+                    self.bomb = Bomb::Exploded(at);
+                    self.events.push(Event::Exploded { at });
+                    self.end_round(self.attackers, Why::Exploded);
+                    for i in 0..UNITS {
+                        let hurt = 160.0 * (1.0 - self.units[i].pos.distance(at) / BLAST);
+                        let u = &mut self.units[i];
+                        if u.alive() && hurt > 0.0 {
+                            u.hp -= hurt;
+                            if !u.alive() {
+                                u.deaths += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Ticks of work in front of unit `i`, if it stands at the right spot for its job.
+    pub fn job(&self, i: usize) -> Option<u32> {
+        let u = &self.units[i];
+        if self.stage != Stage::Live || !u.alive() || !u.grounded {
+            return None;
+        }
+        match self.bomb {
+            Bomb::Carried(j) if j == i && site_at(u.pos).is_some() => Some(PLANT),
+            Bomb::Planted { at, .. } if !self.attacking(i) && flat(at, u.pos) < REACH => {
+                Some(if u.kit { DEFUSE / 2 } else { DEFUSE })
+            }
+            _ => None,
+        }
+    }
+
+    fn act(&mut self, i: usize, input: &Input) {
+        let job = self.job(i).filter(|_| input.act);
+        let aimed = input.auto_fire && self.aimed(i);
+        let tick = self.tick;
+        let u = &mut self.units[i];
+        u.yaw = input.yaw;
+        u.pitch = input.pitch.clamp(-1.5, 1.5);
+        let mut body = Body { pos: u.pos, vel: u.vel, grounded: u.grounded };
+        // Hands are busy and feet still while at work on the bomb.
+        let walk = if job.is_some() { Input { mv: Vec2::ZERO, jump: false, ..*input } } else { *input };
+        let jumped = body.walk(&walk, SPEED * u.arm().pace, &self.solids, HALF);
+        (u.pos, u.vel, u.grounded) = (body.pos, body.vel, body.grounded);
+
+        let arm = u.arm();
+        u.cool = u.cool.saturating_sub(1);
+        if u.cool == 0 {
+            u.spray = (u.spray - 0.25).max(0.0);
+        }
+        // The aim creeps back once the trigger is let go.
+        u.recoil *= if u.cool == 0 { 0.88 } else { 0.985 };
+        let (mut fire, mut reloading) = (false, false);
+        if let Some(needed) = job {
+            u.work += 1;
+            if u.work >= needed {
+                u.work = 0;
+                self.finish(i);
+            }
+            return;
+        }
+        u.work = 0;
+        if u.reload > 0 {
+            u.reload -= 1;
+            if u.reload == 0 {
+                u.ammo = arm.gun.mag;
+            }
+        } else if u.ammo == 0 || (input.reload && u.ammo < arm.gun.mag) {
+            u.reload = arm.gun.reload;
+            reloading = true;
+        } else if (input.fire || aimed) && u.cool == 0 {
+            u.cool = arm.gun.gap;
+            u.ammo -= 1;
+            fire = true;
+        }
+        if i == 0 {
+            if jumped {
+                self.events.push(Event::Jump);
+            }
+            if reloading {
+                self.events.push(Event::Reload);
+            }
+        }
+        if fire {
+            let (yaw, pitch) = u.aim();
+            // Running and jumping spoil the aim, and so does holding the trigger.
+            let unsteady = if u.grounded { u.vel.with_y(0.0).length() / SPEED * 0.028 } else { 0.09 };
+            let spread = arm.gun.spread + unsteady * if arm.gun.pellets > 1 { 0.3 } else { 1.0 };
+            let o = u.eye();
+            // First straight up, then swinging from side to side.
+            u.spray += 1.0;
+            let climb = if u.spray < 9.0 { 1.0 } else { 0.25 };
+            u.recoil.y += arm.kick * climb;
+            u.recoil.x += arm.kick * 0.8 * (u.spray * 0.55).sin() * (u.spray / 9.0).min(1.0);
+            u.hit_at = u.hit_at.min(tick);
+            for _ in 0..arm.gun.pellets {
+                let (a, r) = (self.rng.unit() * std::f32::consts::TAU, self.rng.unit() * spread);
+                let d = dir(yaw + a.cos() * r / pitch.cos().max(0.3), pitch + a.sin() * r);
+                self.shoot(i, o, d, &arm.gun);
+            }
+        }
+    }
+
+    fn finish(&mut self, i: usize) {
+        match self.bomb {
+            Bomb::Carried(_) => {
+                let at = self.units[i].pos;
+                self.bomb = Bomb::Planted { at, left: FUSE };
+                self.alarm = site_at(at);
+                self.pay(i, 300);
+                self.events.push(Event::Planted { at });
+            }
+            Bomb::Planted { at, .. } => {
+                self.bomb = Bomb::Defused(at);
+                self.pay(i, 300);
+                self.events.push(Event::Defused { at });
+                self.end_round(1 - self.attackers, Why::Defused);
+            }
+            _ => {}
+        }
+    }
+
+    // ---- shooting ----
+
+    /// First thing on a ray: distance, and the opponent with the damage factor of the part hit.
+    /// Shots pass through friends.
+    fn trace(&self, me: usize, o: Vec3, d: Vec3) -> (f32, Option<(usize, f32)>) {
+        let mut best = (wall_dist(&self.solids, o, d), None);
+        for (j, u) in self.units.iter().enumerate() {
+            if team(j) == team(me) || !u.alive() {
+                continue;
+            }
+            for (part, (y, r, k)) in PARTS.into_iter().enumerate() {
+                if let Some(t) = ray_sphere(o, d, u.pos + Vec3::Y * y, r)
+                    && t < best.0
+                {
+                    best = (t, Some((j, if part == 0 { HEAD } else { k })));
+                }
+            }
+        }
+        best
+    }
+
+    /// Would a shot from `i` land on an opponent right now?
+    pub fn aimed(&self, i: usize) -> bool {
+        let u = &self.units[i];
+        let (yaw, pitch) = u.aim();
+        let (t, hit) = self.trace(i, u.eye(), dir(yaw, pitch));
+        u.alive() && t < u.arm().gun.range && hit.is_some()
+    }
+
+    fn shoot(&mut self, i: usize, o: Vec3, d: Vec3, gun: &Gun) {
+        let (t, hit) = self.trace(i, o, d);
+        let at = o + d * t.min(gun.range);
+        let ghost = i != 0;
+        self.events.push(Event::Shot { from: o, to: at, ghost });
+        let Some((j, part)) = hit.filter(|_| t <= gun.range && self.stage != Stage::Over) else { return };
+        let tick = self.tick;
+        let u = &mut self.units[j];
+        let mut dmg = gun.dmg * part * if j == 0 { MERCY } else { 1.0 };
+        if u.armor > 0.0 {
+            u.armor = (u.armor - dmg * 0.4).max(0.0);
+            dmg *= ARMOR;
+        }
+        u.hp = (u.hp - dmg).max(0.0);
+        (u.hit_at, u.last_hurt, u.hurt_by) = (tick, tick, Some(i));
+        let down = !u.alive();
+        self.events.push(Event::Hit { at, ghost });
+        if j == 0 {
+            self.events.push(Event::Hurt { from: o });
+        }
+        if down {
+            let u = &mut self.units[j];
+            u.deaths += 1;
+            u.work = 0;
+            let body = u.pos + Vec3::Y;
+            self.units[i].kills += 1;
+            self.pay(i, KILL);
+            self.events.push(Event::Kill { at: body, kind: Kind::Drone, ghost });
+            self.events.push(Event::Frag { killer: i, victim: j, xp: KILL });
+            if j == 0 {
+                self.killer = i;
+                self.events.push(Event::Died { by: i });
+            }
+        }
+    }
+
+    // ---- bots ----
+
+    pub fn sees(&self, i: usize, j: usize) -> bool {
+        let (o, to) = (self.units[i].eye(), self.units[j].pos + Vec3::Y * 1.3);
+        let d = to - o;
+        wall_dist(&self.solids, o, d.normalize_or_zero()) > d.length() - 0.2
+    }
+
+    /// Whether anyone on team `side` has unit `j` in view.
+    pub fn spotted(&self, side: usize, j: usize) -> bool {
+        (side * TEAM..(side + 1) * TEAM).any(|i| {
+            let u = &self.units[i];
+            let away = wrap(yaw_of(self.units[j].pos - u.pos) - u.yaw).abs();
+            u.alive() && away < 1.0 && self.sees(i, j)
+        })
+    }
+
+    fn pick_target(&self, i: usize) -> Option<usize> {
+        let me = &self.units[i];
+        let mut best = (f32::MAX, None);
+        for (j, u) in self.units.iter().enumerate() {
+            if team(j) == team(i) || !u.alive() {
+                continue;
+            }
+            let d = u.pos - me.pos;
+            let away = wrap(yaw_of(d) - me.yaw).abs();
+            let grudge = me.hurt_by == Some(j) && self.tick - me.last_hurt < HZ * 2;
+            if d.length() > 48.0 || (away > 1.1 && !grudge && d.length() > 4.0) {
+                continue;
+            }
+            let score = d.length() - if me.mind.target == Some(j) { 6.0 } else { 0.0 };
+            if score < best.0 && self.sees(i, j) {
+                best = (score, Some(j));
+            }
+        }
+        best.1
+    }
+
+    /// The living bot on `i`'s team closest to `p`. The player is left to decide alone.
+    fn is_closest(&self, i: usize, p: Vec3) -> bool {
+        let start = team(i) * TEAM;
+        (start..start + TEAM)
+            .filter(|&j| j != 0 && self.units[j].alive())
+            .min_by(|&a, &b| flat(self.units[a].pos, p).total_cmp(&flat(self.units[b].pos, p)))
+            == Some(i)
+    }
+
+    /// Where bot `i` should be, and what to watch from there.
+    fn orders(&self, i: usize) -> (Vec3, Vec3) {
+        let mind = &self.units[i].mind;
+        let around = |p: Vec3, r: f32| {
+            let a = i as f32 * 2.4 + mind.phase;
+            p + Vec3::new(a.cos(), 0.0, a.sin()) * r
+        };
+        if self.attacking(i) {
+            return match self.bomb {
+                Bomb::Dropped(p) if self.is_closest(i, p) => (p, p),
+                Bomb::Planted { at, .. } => (around(at, 6.0), Vec3::new(0.0, 0.0, -26.0)),
+                Bomb::Carried(j) if j == i => (around(SITES[self.site], 1.5), SITES[self.site]),
+                _ => (around(SITES[self.site], 4.0), Vec3::new(0.0, 0.0, -28.0)),
+            };
+        }
+        if let Bomb::Planted { at, .. } = self.bomb {
+            return (if self.is_closest(i, at) { at } else { around(at, 4.0) }, at);
+        }
+        // Two at each site and one in the middle, who joins in where the attack comes.
+        let home = [0, 1, 2, 0, 1][i % TEAM];
+        let place = match self.alarm {
+            Some(s) if home == 2 || i % TEAM >= 3 => s,
+            _ => home,
+        };
+        let watch = [Vec3::new(31.0, 0.0, 2.0), Vec3::new(-25.0, 0.0, 2.0), Vec3::new(0.0, 0.0, 4.0)][place];
+        (POSTS[place][(mind.post + i) % 3], watch)
+    }
+
+    fn think(&mut self, i: usize) -> Input {
+        let t = self.tick as f32 * DT + self.units[i].mind.phase;
+        let (mut goal, watch) = self.orders(i);
+        if let Some(via) = self.units[i].mind.via {
+            if matches!(self.bomb, Bomb::Carried(_)) && flat(self.units[i].pos, via) > 2.5 {
+                goal = via;
+            } else {
+                self.units[i].mind.via = None;
+            }
+        }
+        let goal = Grid::centre(self.grid.near(goal));
+        if self.units[i].mind.think == 0 {
+            let old = self.units[i].mind.target;
+            let new = self.pick_target(i);
+            let there = flat(self.units[i].pos, goal) < 1.0;
+            let m = &mut self.units[i].mind;
+            m.think = 12;
+            if new != old {
+                m.seen = 0;
+            }
+            m.target = new;
+            if new.is_none() && !there && (m.path.is_empty() || m.goal != Some(goal)) {
+                m.goal = Some(goal);
+                self.units[i].mind.path = self.grid.path(self.units[i].pos, goal);
+            }
+            if let Some(j) = new.filter(|_| !self.attacking(i) && self.alarm.is_none()) {
+                // Call for help when the attack shows at a site.
+                let p = self.units[j].pos;
+                self.alarm = SITES.iter().position(|s| flat(*s, p) < 17.0);
+            }
+        }
+        let job = self.job(i).is_some();
+        let foe = self.units[i].mind.target.filter(|&j| self.units[j].alive());
+        let foe_at = foe.map(|j| self.units[j].pos + Vec3::Y * 1.2);
+        let live = self.stage == Stage::Live;
+        let u = &mut self.units[i];
+        u.mind.think -= 1;
+
+        let mut out = Input { yaw: u.yaw, pitch: u.pitch, ..Input::default() };
+        let mut go = Vec3::ZERO;
+        while let Some(p) = u.mind.path.last() {
+            let d = (*p - u.pos).with_y(0.0);
+            if d.length() > 0.6 {
+                go = d.normalize();
+                break;
+            }
+            u.mind.path.pop();
+        }
+        if live && u.mind.wait > 0 {
+            u.mind.wait -= 1;
+            go = Vec3::ZERO;
+        }
+        let mut look;
+        // Nearly done with the bomb: finish, whoever is coming.
+        if let Some(at) = foe_at.filter(|_| !(job && u.work > HZ * 3 / 2)) {
+            u.mind.seen += 1;
+            let d = at - u.eye();
+            let dist = d.length();
+            let settle = 1.0 - (u.mind.seen as f32 / 90.0).min(1.0);
+            let miss = 0.024 + 0.03 * (1.0 - u.mind.skill) + 0.11 * settle;
+            let wave = Vec2::new((t * 2.7).sin() + (t * 6.1).sin() * 0.5, (t * 3.3).cos());
+            look = Vec2::new(yaw_of(d) + wave.x * miss, (d.y / dist).asin() + wave.y * miss * 0.5);
+            // Hold the recoil down, more or less.
+            look -= u.recoil * (0.5 + 0.4 * u.mind.skill);
+            let off = wrap(look.x - u.yaw).abs();
+            // Short bursts from afar, long ones up close.
+            let burst = dist < 9.0 || (t * 6.0).sin() > -0.2;
+            out.fire = u.mind.seen > 24 && off < 0.10 && dist < u.arm().gun.range && burst;
+            if u.vel.length() < 1.0 {
+                u.mind.stuck += 1;
+            }
+            if u.mind.stuck > 30 || (t * 0.7).fract() < DT {
+                u.mind.strafe = if u.mind.strafe > 0.0 { -1.0 } else { 1.0 };
+                u.mind.stuck = 0;
+            }
+            // Side steps between bursts; close in only with a short-range gun.
+            let forward = d.with_y(0.0).normalize_or_zero();
+            let push = if dist > u.arm().gun.range * 0.6 { 0.8 } else { 0.0 };
+            let side = if (t * 1.1).sin() > 0.0 { 0.55 } else { 0.0 };
+            go = forward.cross(Vec3::Y) * u.mind.strafe * side + forward * push;
+            u.mind.path.clear();
+        } else {
+            u.mind.seen = 0;
+            out.act = job && (go == Vec3::ZERO || self.grid.0[Grid::at(u.pos)]);
+            let ahead = if go == Vec3::ZERO { watch - u.pos } else { go };
+            look = Vec2::new(yaw_of(ahead) + (t * 0.8).sin() * 0.45, if out.act { -0.9 } else { 0.0 });
+            out.reload = u.ammo * 2 < u.arm().gun.mag;
+            u.mind.stuck = if go != Vec3::ZERO && u.vel.length() < 0.8 { u.mind.stuck + 1 } else { 0 };
+            if u.mind.stuck > 40 {
+                u.mind.stuck = 0;
+                u.mind.path.clear();
+            }
+        }
+        let turn = 0.05 + 0.03 * u.mind.skill;
+        out.yaw = wrap(u.yaw + wrap(look.x - u.yaw).clamp(-turn, turn));
+        out.pitch = u.pitch + (look.y - u.pitch).clamp(-turn, turn);
+        let (s, c) = out.yaw.sin_cos();
+        out.mv = Vec2::new(go.x * c - go.z * s, -go.x * s - go.z * c);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{io::N, overlaps};
+
+    #[test]
+    fn every_free_square_can_be_reached() {
+        let g = Grid::new(&solids());
+        let start = g.near(Vec3::new(0.0, 0.0, 31.0));
+        let mut seen = vec![false; N * N];
+        let mut todo = vec![start];
+        seen[start] = true;
+        while let Some(i) = todo.pop() {
+            for j in [i + 1, i - 1, i + N, i - N] {
+                if g.0[j] && !seen[j] {
+                    seen[j] = true;
+                    todo.push(j);
+                }
+            }
+        }
+        let lost: Vec<_> = (0..N * N).filter(|&i| g.0[i] != seen[i]).map(Grid::centre).collect();
+        assert!(lost.is_empty(), "{lost:?}");
+        for p in POSTS.as_flattened().iter().chain(ROUTES.as_flattened()).chain(&SITES) {
+            assert!(g.0[Grid::at(*p)], "{p} is inside a wall");
+        }
+    }
+
+    fn quiet(seed: u32) -> Raid {
+        // Only the player and one opponent, far apart.
+        let mut g = Raid::new(seed);
+        for i in (1..UNITS).filter(|&i| i != TEAM) {
+            g.units[i].hp = 0.0;
+        }
+        g.units[TEAM].mind.think = u32::MAX;
+        g.ready();
+        g.step(&Input::default());
+        g
+    }
+
+    #[test]
+    fn money_buys_only_what_it_covers_and_only_before_the_round() {
+        let mut g = Raid::new(1);
+        assert!(!g.buy(0, Item::Arm(5)));
+        assert!(g.buy(0, Item::Arm(1)));
+        assert_eq!((g.units[0].arm, g.units[0].money), (1, 100));
+        g.units[0].money = 5000;
+        assert!(!g.buy(0, Item::Kit), "attackers do not need one");
+        g.ready();
+        g.step(&Input::default());
+        assert_eq!(g.stage, Stage::Live);
+        assert!(!g.buy(0, Item::Arm(5)));
+    }
+
+    #[test]
+    fn plant_then_defuse_or_explode() {
+        for defuse in [true, false] {
+            let mut g = quiet(2);
+            g.bomb = Bomb::Carried(0);
+            g.units[0].pos = SITES[0];
+            let act = Input { act: true, ..Input::default() };
+            for _ in 0..PLANT {
+                g.step(&act);
+            }
+            assert!(matches!(g.bomb, Bomb::Planted { .. }));
+            if defuse {
+                // Hand the same job to the other side.
+                g.attackers = 1;
+                for _ in 0..DEFUSE {
+                    g.step(&act);
+                }
+                assert_eq!(g.last, Some((0, Why::Defused)));
+            } else {
+                g.units[0].pos = Vec3::new(0.0, 0.0, 30.0);
+                for _ in 0..FUSE {
+                    g.step(&Input::default());
+                }
+                assert_eq!(g.last, Some((0, Why::Exploded)));
+            }
+            assert_eq!(g.score, [1, 0]);
+        }
+    }
+
+    #[test]
+    fn letting_go_starts_the_work_over() {
+        let mut g = quiet(3);
+        g.bomb = Bomb::Carried(0);
+        g.units[0].pos = SITES[1];
+        for k in 0..PLANT * 2 {
+            g.step(&Input { act: k % (PLANT - 1) != 0, ..Input::default() });
+        }
+        assert_eq!(g.bomb, Bomb::Carried(0));
+    }
+
+    #[test]
+    fn a_held_trigger_climbs_and_settles_again() {
+        let mut g = quiet(4);
+        g.units[0].take(5);
+        for _ in 0..50 {
+            g.step(&Input { fire: true, ..Input::default() });
+        }
+        let up = g.units[0].recoil.y;
+        assert!(up > 0.06, "{up}");
+        for _ in 0..40 {
+            g.step(&Input::default());
+        }
+        assert!(g.units[0].recoil.length() < 0.01);
+    }
+
+    /// The player is steered like a bot. Prints how rounds end.
+    #[test]
+    fn matches_finish_and_rounds_end_in_every_way() {
+        let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
+        for seed in 1..=12 {
+            let mut g = Raid::new(seed);
+            while g.stage != Stage::Done {
+                let i = if g.units[0].alive() { Input { act: g.job(0).is_some(), ..g.think(0) } } else { Input::default() };
+                if g.stage == Stage::Buy && g.left == BUY {
+                    g.shop_for(0);
+                }
+                g.step(&i);
+                for u in g.units.iter().filter(|u| u.alive()) {
+                    assert!(!g.solids.iter().any(|s| overlaps(u.pos, s)), "{}", u.pos);
+                }
+                if g.events.iter().any(|e| matches!(e, Event::RoundOver { .. })) {
+                    let (winner, why) = g.last.unwrap();
+                    ends[why as usize] += 1;
+                    by_attackers += (winner == g.attackers) as u32;
+                    rounds += 1;
+                }
+                g.events.clear();
+                ticks += 1;
+                assert!(ticks < HZ * 60 * 60 * 6);
+            }
+            println!("seed {seed}: {:?}, player {} kills {} deaths", g.score, g.units[0].kills, g.units[0].deaths);
+        }
+        println!(
+            "{rounds} rounds, {} s each, attackers win {by_attackers}; exploded/defused/time/all down {ends:?}",
+            ticks / HZ / rounds
+        );
+        assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");
+    }
+}

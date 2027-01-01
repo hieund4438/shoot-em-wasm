@@ -7,6 +7,7 @@ pub use glam::{Vec2, Vec3};
 
 pub mod io;
 pub mod level;
+pub mod raid;
 pub use level::{Kind, Spec, solids, waves};
 
 pub const HZ: u32 = 60;
@@ -43,6 +44,8 @@ pub struct Input {
     pub reload: bool,
     /// Fire by itself while the crosshair is on something that can be hurt (touch default).
     pub auto_fire: bool,
+    /// Held to plant or defuse the bomb.
+    pub act: bool,
 }
 
 /// One recorded tick of a run.
@@ -93,6 +96,15 @@ pub enum Event {
     Spawned,
     Frag { killer: usize, victim: usize, xp: u32 },
     Orb,
+    // Only in the bomb mode; fighters are numbered as above.
+    RoundStart,
+    /// The bomb, ticking.
+    Beep { at: Vec3 },
+    Planted { at: Vec3 },
+    Defused { at: Vec3 },
+    Exploded { at: Vec3 },
+    RoundOver { won: bool },
+    MatchOver,
 }
 
 #[derive(Clone, Debug)]

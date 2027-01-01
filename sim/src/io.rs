@@ -18,7 +18,7 @@ const RESPAWN: u32 = HZ * 5 / 2;
 const SAFE: u32 = HZ * 2;
 /// Bots hurt the player less than each other: this is meant to be a relaxed game.
 const MERCY: f32 = 0.5;
-const N: usize = (HALF * 2.0) as usize;
+pub(crate) const N: usize = (HALF * 2.0) as usize;
 
 pub struct Gun {
     pub name: &'static str,
@@ -32,7 +32,7 @@ pub struct Gun {
     pub range: f32,
 }
 
-const fn gun(
+pub(crate) const fn gun(
     name: &'static str,
     dmg: f32,
     pellets: u32,
@@ -115,27 +115,27 @@ pub fn solids() -> Vec<Solid> {
         .collect()
 }
 
-struct Rng(u32);
+pub(crate) struct Rng(pub u32);
 impl Rng {
-    fn next(&mut self) -> u32 {
+    pub fn next(&mut self) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
         self.0
     }
-    fn unit(&mut self) -> f32 {
+    pub fn unit(&mut self) -> f32 {
         (self.next() >> 8) as f32 / (1 << 24) as f32
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         self.next() as usize % n
     }
 }
 
 /// Walkable squares of one metre, for the bots.
-struct Grid(Vec<bool>);
+pub(crate) struct Grid(pub Vec<bool>);
 
 impl Grid {
-    fn new(solids: &[Solid]) -> Self {
+    pub fn new(solids: &[Solid]) -> Self {
         let free = |i: usize| {
             let p = Self::centre(i);
             let edge = p.x.abs().max(p.z.abs()) < HALF - 0.6;
@@ -147,17 +147,17 @@ impl Grid {
         Grid((0..N * N).map(free).collect())
     }
 
-    fn centre(i: usize) -> Vec3 {
+    pub fn centre(i: usize) -> Vec3 {
         Vec3::new((i % N) as f32 + 0.5 - HALF, 0.0, (i / N) as f32 + 0.5 - HALF)
     }
 
-    fn at(p: Vec3) -> usize {
+    pub fn at(p: Vec3) -> usize {
         let k = |v: f32| ((v + HALF) as usize).min(N - 1);
         k(p.z) * N + k(p.x)
     }
 
     /// The free square closest to `p`; bots can be pushed onto a blocked one.
-    fn near(&self, p: Vec3) -> usize {
+    pub fn near(&self, p: Vec3) -> usize {
         let i = Self::at(p);
         if self.0[i] {
             return i;
@@ -167,7 +167,7 @@ impl Grid {
     }
 
     /// A* with diagonal steps. The result runs backwards, so the next square is popped off its end.
-    fn path(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+    pub fn path(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
         let (start, goal) = (self.near(from), self.near(to));
         let guess = |i: usize| {
             let (dx, dz) = ((i % N).abs_diff(goal % N), (i / N).abs_diff(goal / N));
@@ -297,7 +297,7 @@ impl Fighter {
 }
 
 /// Hit volumes: height, radius, damage factor.
-const PARTS: [(f32, f32, f32); 3] = [(1.63, 0.23, 1.5), (1.15, 0.42, 1.0), (0.5, 0.38, 0.8)];
+pub(crate) const PARTS: [(f32, f32, f32); 3] = [(1.63, 0.23, 1.5), (1.15, 0.42, 1.0), (0.5, 0.38, 0.8)];
 
 #[derive(Clone, Copy)]
 pub struct Orb {

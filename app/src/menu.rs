@@ -1,7 +1,7 @@
 //! The menu shown before the game, when paused and at the end of a run.
 
 use leptos::prelude::*;
-use sim::{MAX_LOOPS, Sim};
+use sim::{MAX_LOOPS, Sim, raid::GOAL};
 
 use crate::{
     state::{Menu, use_app},
@@ -22,6 +22,8 @@ pub fn MenuView() -> impl IntoView {
         Menu::Paused => "Paused",
         Menu::OutOfLoops => "Out of loops",
         Menu::Won(_) => "Out of the time loop",
+        Menu::MatchOver([us, them]) if us > them => "Match won",
+        Menu::MatchOver(_) => "Match lost",
     };
     let lead = move || match app.menu.get() {
         Menu::Start => "Twelve fighters, and everyone is an enemy. Take them down and collect EXP to climb 25 levels, from a Glock to a minigun.".into(),
@@ -35,6 +37,11 @@ pub fn MenuView() -> impl IntoView {
             "Wave {} still has enemies after {MAX_LOOPS} loops. Split the work: let each recording take one corner.",
             wave() + 1
         ),
+        Menu::MatchOver([us, them]) => {
+            app.running.track();
+            let (kills, deaths) = game::with(|g| (g.raid.units[0].kills, g.raid.units[0].deaths));
+            format!("Final score {us} to {them}. You took down {kills} and went down {deaths} times.")
+        }
         Menu::Won(used) => {
             let best = app.best.get().map(|b| format!(" Best run from wave 1 to 6: {b} loops."));
             format!("You cleared the final wave in {used} loops.{}", best.unwrap_or_default())
@@ -48,6 +55,7 @@ pub fn MenuView() -> impl IntoView {
         Menu::Paused => "Resume".into(),
         Menu::OutOfLoops => "Retry this wave".into(),
         Menu::Won(_) => "Play again from wave 1".into(),
+        Menu::MatchOver(_) => "Play another match".into(),
     };
     let nothing_to_forget = move || arena() && app.saved.get().is_none_or(|s| s == Saved::default());
     let fresh = move |_| {
@@ -57,9 +65,13 @@ pub fn MenuView() -> impl IntoView {
         app.begin_arena();
         app.resume();
     };
+    let raid = move |_| {
+        app.begin_raid();
+        app.resume();
+    };
     let wave_button = move |i: usize| {
         let locked = move || app.unlocked.get() < i;
-        let current = move || (!arena() && wave() == i).to_string();
+        let current = move || (app.mode.get() == game::Mode::Loop && wave() == i).to_string();
         let play = move |_| {
             app.begin_loop(i);
             app.resume();
@@ -81,6 +93,7 @@ pub fn MenuView() -> impl IntoView {
         let touch: &[_] = &[
             ("Left side", "drag to move"),
             ("Right side", "drag to aim"),
+            ("Bomb button", "bomb mode only: hold to plant or defuse"),
             ("Rewind button", "time loop only: end the loop early"),
         ];
         let desk: &[_] = &[
@@ -88,6 +101,8 @@ pub fn MenuView() -> impl IntoView {
             ("Mouse", "aim and shoot"),
             ("Space", "jump"),
             ("R", "reload"),
+            ("E", "bomb mode only: hold to plant or defuse"),
+            ("1 to 9", "bomb mode only: buy before a round"),
             ("Q", "time loop only: rewind early"),
             ("Esc", "pause"),
         ];
@@ -126,6 +141,9 @@ pub fn MenuView() -> impl IntoView {
                 </div>
                 <p id="note" role="status" node_ref=note class:off=move || app.note.get().is_empty()>{move || app.note.get()}</p>
                 <div id="modes">
+                    <h2>"5v5 bomb mode"</h2>
+                    <p>"You and four bots against five others. Buy guns before each round, then plant the bomb or stop it. First to " {GOAL} " rounds wins."</p>
+                    <div class="row"><button id="raid" on:click=raid>"Play 5v5"</button></div>
                     <h2>"20-second time loop"</h2>
                     <p>"When the 20 seconds run out, time rewinds and recordings of your own runs fight alongside you."</p>
                     <div class="row" id="waves">{(0..Sim::wave_count()).map(wave_button).collect_view()}</div>

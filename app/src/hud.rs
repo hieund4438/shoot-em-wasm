@@ -2,7 +2,10 @@
 
 use game::{Mode, Tag};
 use leptos::prelude::*;
-use sim::{Kind, MAX_LOOPS, Phase, Sim, io};
+use sim::{
+    DT, Kind, MAX_LOOPS, Phase, Sim, io,
+    raid::{self, Bomb, Raid, SHOP, SITE, SITES, Stage, TEAM},
+};
 use wasm_bindgen::JsCast;
 use web_sys::CanvasRenderingContext2d;
 
@@ -18,6 +21,7 @@ pub struct Me {
     /// Only the arena shows it.
     pub max_hp: Option<u32>,
     pub low: bool,
+    pub armor: u32,
     /// `None` while reloading.
     pub ammo: Option<u32>,
     pub aimed: bool,
@@ -44,6 +48,24 @@ pub struct LoopView {
     pub enemies: usize,
 }
 
+#[derive(Clone, PartialEq, Default)]
+pub struct RaidView {
+    /// The player's team first, as in all pairs here.
+    pub score: [u32; 2],
+    pub alive: [usize; 2],
+    pub round: u32,
+    pub attacking: bool,
+    pub clock: String,
+    /// The bomb is ticking or time is running out.
+    pub urgent: bool,
+    pub bomb: &'static str,
+    pub money: u32,
+    /// What the player can do here with the bomb, and the share already done.
+    pub job: Option<(bool, f32)>,
+    /// While the shop is open: what can be bought.
+    pub shop: Option<[bool; SHOP.len()]>,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct News {
     pub id: u32,
@@ -57,6 +79,7 @@ pub struct Hud {
     pub me: RwSignal<Me>,
     pub arena: RwSignal<ArenaView>,
     pub looped: RwSignal<LoopView>,
+    pub raid: RwSignal<RaidView>,
     pub tags: RwSignal<Vec<Tag>>,
     /// Large and small line in the middle.
     pub say: RwSignal<(String, String)>,
@@ -76,6 +99,7 @@ impl Hud {
             me: RwSignal::default(),
             arena: RwSignal::default(),
             looped: RwSignal::default(),
+            raid: RwSignal::default(),
             tags: RwSignal::default(),
             say: RwSignal::default(),
             feed: RwSignal::default(),
@@ -93,6 +117,7 @@ impl Hud {
             hp: me.hp.max(0.0).ceil() as u32,
             max_hp: Some(max as u32),
             low: me.hp / max <= 0.3,
+            armor: 0,
             ammo: (me.reload == 0).then_some(me.ammo),
             aimed: io.aimed(0),
         });
@@ -119,6 +144,7 @@ impl Hud {
             hp: s.player.hp.max(0.0).round() as u32,
             max_hp: None,
             low: s.player.hp <= 30.0,
+            armor: 0,
             ammo: (s.player.reload == 0).then_some(s.player.ammo),
             aimed,
         });
@@ -131,12 +157,50 @@ impl Hud {
             enemies: s.alive(),
         });
     }
+
+    pub fn show_raid(&self, r: &Raid) {
+        let u = &r.units[r.watched()];
+        put(self.me, Me {
+            hp: u.hp.ceil() as u32,
+            max_hp: None,
+            low: u.hp <= 30.0,
+            armor: u.armor.ceil() as u32,
+            ammo: (u.reload == 0).then_some(u.ammo),
+            aimed: r.stage != Stage::Buy && r.aimed(r.watched()),
+        });
+        let fuse = match r.bomb {
+            Bomb::Planted { left, .. } => Some(left),
+            _ => None,
+        };
+        let secs = (fuse.unwrap_or(r.left) as f32 * DT).ceil() as u32;
+        let attacking = r.attacking(0);
+        put(self.raid, RaidView {
+            score: r.score,
+            alive: [r.alive(0), r.alive(1)],
+            round: r.round,
+            attacking,
+            clock: if r.stage == Stage::Over { "–".into() } else { format!("{}:{:02}", secs / 60, secs % 60) },
+            urgent: fuse.is_some() || r.stage == Stage::Live && secs <= 10,
+            bomb: match r.bomb {
+                Bomb::Planted { .. } => "Bomb planted",
+                Bomb::Defused(_) => "Bomb defused",
+                Bomb::Exploded(_) => "Bomb exploded",
+                Bomb::Carried(0) => "You have the bomb",
+                Bomb::Dropped(_) if attacking => "Bomb dropped",
+                _ if attacking => "Attack",
+                _ => "Defend",
+            },
+            money: r.units[0].money,
+            job: r.job(0).map(|all| (attacking, r.units[0].work as f32 / all as f32)),
+            shop: (r.stage == Stage::Buy).then(|| SHOP.map(|item| r.can_buy(0, item))),
+        });
+    }
 }
 
 #[component]
 pub fn HudView() -> impl IntoView {
     let app = use_app();
-    let Hud { me, arena, looped, tags, say, feed } = app.hud;
+    let Hud { me, arena, looped, tags, say, feed, .. } = app.hud;
     let board = Memo::new(move |_| arena.with(|a| a.board.clone()));
     let name_tag = move |fighter: usize| {
         let tag = Memo::new(move |_| tags.with(|t| t.iter().find(|t| t.fighter == fighter).copied()));
@@ -149,11 +213,11 @@ pub fn HudView() -> impl IntoView {
             ),
             None => "display:none".into(),
         };
-        let level = move || tag.get().map(|t| t.level);
+        let level = move || tag.get().filter(|t| t.level > 0).map(|t| format!(" · {}", t.level));
         let health = move || format!("width:{:.0}%", tag.get().map_or(0.0, |t| t.health * 100.0));
         view! {
             <div class="tag" style=style>
-                <span>{io::NAMES[fighter]} " · " {level}</span>
+                <span>{io::NAMES[fighter]} {level}</span>
                 <u><i style=health></i></u>
             </div>
         }
@@ -163,7 +227,7 @@ pub fn HudView() -> impl IntoView {
         <div id="hud" class:off=move || !app.running.get()>
             <div id="back"></div><div id="hurt"></div><div id="flash"></div>
             <canvas id="map" width="300" height="300" node_ref=app.map></canvas>
-            <div id="tags" class="arn">{(1..io::FIGHTERS).map(name_tag).collect_view()}</div>
+            <div id="tags" class="arn rd">{(1..io::FIGHTERS).map(name_tag).collect_view()}</div>
             <div id="top" class="arn">
                 <div id="lv" class="num">"Level " {move || arena.with(|a| a.level)}</div>
                 <div id="xp"><i style=move || format!("width:{:.1}%", arena.with(|a| a.xp))></i></div>
@@ -178,7 +242,7 @@ pub fn HudView() -> impl IntoView {
                     <li class:me=i == 0><b>{level}</b>{io::NAMES[i]}</li>
                 }).collect_view()}
             </ol>
-            <div id="feed" class="arn">
+            <div id="feed" class="arn rd">
                 <For each=move || feed.get() key=|n| n.id let:n><span class:mine=n.mine>{n.text}</span></For>
             </div>
             <div id="ltop" class="loop">
@@ -190,6 +254,7 @@ pub fn HudView() -> impl IntoView {
                     <span>"Enemies " {move || looped.with(|l| l.enemies)}</span>
                 </div>
             </div>
+            <RaidPanel/>
             <svg id="cross" viewBox="0 0 26 26" class:aim=move || me.with(|m| m.aimed)><path d="M13 1v7M13 18v7M1 13h7M18 13h7"/></svg>
             <svg id="mark" viewBox="0 0 40 40"><path d="M5 5l9 9M35 5l-9 9M5 35l9-9M35 35l-9-9"/></svg>
             <div id="hurtdir"></div>
@@ -197,6 +262,7 @@ pub fn HudView() -> impl IntoView {
             <div id="hp" class="stat" class:low=move || me.with(|m| m.low)>
                 <span class="num">{move || me.with(|m| m.hp)}</span>
                 <span>{move || me.with(|m| m.max_hp.map(|m| format!("/{m} ")))} "health"</span>
+                <span class="rd">{move || me.with(|m| format!("{} armor", m.armor))}</span>
             </div>
             <div id="gun" class="stat">
                 <span class="num">{move || me.with(|m| m.ammo.map_or("–".into(), |a| a.to_string()))}</span>
@@ -212,6 +278,59 @@ pub fn HudView() -> impl IntoView {
             </button>
             <button id="menuBtn" aria-label="Pause" on:click=move |_| app.pause()>
                 <svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>
+            </button>
+        </div>
+    }
+}
+
+/// Score, money, shop and bomb of the bomb mode.
+#[component]
+fn RaidPanel() -> impl IntoView {
+    let app = use_app();
+    let v = app.hud.raid;
+    let shop = Memo::new(move |_| v.with(|v| v.shop));
+    let team = move |side: usize| {
+        let down = move |i: usize| v.with(|v| v.alive[side]) <= i;
+        let pips = (0..TEAM).map(|i| view! { <i class:down=move || down(i)></i> }).collect_view();
+        view! { <div class="team" class:foe=side == 1><b class="num">{move || v.with(|v| v.score[side])}</b><span>{pips}</span></div> }
+    };
+    let item = move |i: usize| {
+        let closed = move || !shop.get().is_some_and(|s| s[i]);
+        let buy = move |_| {
+            game::with(|g| g.raid.buy(0, SHOP[i]));
+        };
+        view! {
+            <button disabled=closed on:click=buy><u>{i + 1}</u><span>{SHOP[i].name()}</span><b>"$" {SHOP[i].price()}</b></button>
+        }
+    };
+    let task = move || v.with(|v| if v.attacking {
+        "Attack: plant the bomb at A or B, or take everyone down."
+    } else {
+        "Defend: keep the bomb from going off at A or B."
+    });
+    let job = move || v.with(|v| v.job.map(|(plant, _)| match (plant, app.touch.get()) {
+        (true, false) => "Hold E to plant the bomb",
+        (false, false) => "Hold E to defuse the bomb",
+        (true, true) => "Hold the bomb button to plant",
+        (false, true) => "Hold the bomb button to defuse",
+    }));
+    let done = move || format!("width:{:.0}%", v.with(|v| v.job.map_or(0.0, |j| j.1)) * 100.0);
+    view! {
+        <div id="rtop" class="rd">
+            <div id="score">
+                {team(0)}
+                <div id="clock" class="num" class:late=move || v.with(|v| v.urgent)>{move || v.with(|v| v.clock.clone())}</div>
+                {team(1)}
+            </div>
+            <div class="info"><span>"Round " {move || v.with(|v| v.round)}</span><span>{move || v.with(|v| v.bomb)}</span></div>
+        </div>
+        <div id="money" class="stat rd"><span class="num">"$" {move || v.with(|v| v.money)}</span></div>
+        <div id="job" class="rd" class:off=move || v.with(|v| v.job.is_none())><span>{job}</span><div><i style=done></i></div></div>
+        <div id="shop" class="rd" class:off=move || shop.get().is_none()>
+            <p>{task}</p>
+            <div>{(0..SHOP.len()).map(item).collect_view()}</div>
+            <button id="ready" on:click=move |_| game::with(|g| g.raid.ready())>
+                "Start the round" {move || (!app.touch.get()).then_some(" (Enter)")}
             </button>
         </div>
     }
@@ -257,7 +376,7 @@ fn dot(c: &CanvasRenderingContext2d, pos: sim::Vec3, r: f64) {
     });
 }
 
-pub fn draw_map(app: App, yaw: f64) {
+pub fn draw_map(app: App, mut yaw: f64) {
     let Some(canvas) = app.map.get_untracked() else { return };
     let Some(c) = canvas.get_context("2d").ok().flatten().and_then(|c| c.dyn_into::<CanvasRenderingContext2d>().ok()) else { return };
     c.clear_rect(0.0, 0.0, SIZE, SIZE);
@@ -268,8 +387,15 @@ pub fn draw_map(app: App, yaw: f64) {
         let (me, solids) = match g.mode {
             Mode::Arena => (g.io.who[0].pos, &g.io.solids),
             Mode::Loop => (g.sim.player.pos, &g.sim.solids),
+            Mode::Raid => {
+                let who = g.raid.watched();
+                if who > 0 {
+                    yaw = g.raid.units[who].yaw as f64;
+                }
+                (g.raid.units[who].pos, &g.raid.solids)
+            }
         };
-        if g.mode == Mode::Arena {
+        if g.mode != Mode::Loop {
             // Centred on the player and turned with them: up is ahead.
             let _ = c.translate(SIZE / 2.0, SIZE / 2.0);
             let _ = c.rotate(yaw);
@@ -294,6 +420,45 @@ pub fn draw_map(app: App, yaw: f64) {
                     dot(&c, f.pos, 9.0);
                 }
                 arrow(&c, me, g.io.who[0].yaw, INK, 13.0);
+            }
+            Mode::Raid => {
+                let r = &g.raid;
+                for (site, name) in SITES.into_iter().zip(["A", "B"]) {
+                    let side = SITE as f64 * ZOOM;
+                    c.save();
+                    let _ = c.translate(px(site.x), px(site.z));
+                    c.set_fill_style_str("#d3163a40");
+                    c.fill_rect(-side, -side, side * 2.0, side * 2.0);
+                    // Letters stay upright.
+                    let _ = c.rotate(-yaw);
+                    c.set_font("900 38px sans-serif");
+                    c.set_text_align("center");
+                    c.set_text_baseline("middle");
+                    c.set_fill_style_str(RED);
+                    let _ = c.fill_text(name, 0.0, 0.0);
+                    c.restore();
+                }
+                let who = r.watched();
+                for (i, u) in r.units.iter().enumerate().filter(|(i, u)| u.alive() && *i != who) {
+                    if raid::team(i) == 0 {
+                        arrow(&c, u.pos, u.yaw, TEAL, 10.0);
+                    } else if r.spotted(0, i) {
+                        c.set_fill_style_str(RED);
+                        dot(&c, u.pos, 9.0);
+                    }
+                }
+                arrow(&c, me, r.units[who].yaw, INK, 13.0);
+                // Everybody hears a planted bomb; before that only its own team knows where it is.
+                let bomb = match r.bomb {
+                    Bomb::Carried(i) if r.attacking(0) => Some(r.units[i].pos),
+                    Bomb::Dropped(p) if r.attacking(0) => Some(p),
+                    Bomb::Planted { at, .. } => Some(at),
+                    _ => None,
+                };
+                if let Some(p) = bomb {
+                    c.set_fill_style_str("#e08a00");
+                    dot(&c, p, 6.0);
+                }
             }
             Mode::Loop => {
                 let t = g.sim.view_tick();

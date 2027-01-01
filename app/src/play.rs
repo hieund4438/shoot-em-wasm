@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use game::{Heard, Mode};
 use leptos::prelude::*;
-use sim::{Event, LoopEnd, MAX_LOOPS, Phase, io};
+use sim::{
+    Event, LoopEnd, MAX_LOOPS, Phase, io,
+    raid::{HALF_TIME, Stage, Why},
+};
 use web_sys::{BiquadFilterType as Filter, OscillatorType as Wave};
 
 use crate::{
@@ -121,7 +124,11 @@ fn frame(app: App) {
     }
     let auto_fire = app.auto_fire.get_untracked();
     app.controls.update_value(|c| c.send(auto_fire));
-    if app.arena() { show_arena(app) } else { show_loop(app) }
+    match app.mode.get_untracked() {
+        Mode::Arena => show_arena(app),
+        Mode::Loop => show_loop(app),
+        Mode::Raid => show_raid(app),
+    }
     let aimed = app.hud.me.with_untracked(|m| m.aimed);
     let yaw = app.controls.try_update_value(|c: &mut Controls| {
         c.aimed = aimed;
@@ -140,6 +147,22 @@ fn show_arena(app: App) {
     if dead > 0 {
         let wait = (dead as f32 * sim::DT).ceil();
         app.hud.say(format!("{} got you", io::NAMES[killer]), format!("{gun}. Back in {wait} s"));
+    } else {
+        say_banner(app);
+    }
+}
+
+fn show_raid(app: App) {
+    let (stage, down, killer, gun, watched) = game::with(|g| {
+        let r = &g.raid;
+        app.hud.show_raid(r);
+        (r.stage, !r.units[0].alive(), r.killer, r.units[r.killer].arm().gun.name, r.watched())
+    });
+    app.hud.tags.set(game::tags());
+    if stage == Stage::Live && down {
+        let big = if killer == 0 { "You are down".into() } else { format!("{} got you", io::NAMES[killer]) };
+        let small = if watched > 0 { format!("{gun}. Watching {}", io::NAMES[watched]) } else { String::new() };
+        app.hud.say(big, small);
     } else {
         say_banner(app);
     }
@@ -231,7 +254,10 @@ fn arena_shot(app: App, bot: bool, vol: f32, pan: f32) {
     } else if bot {
         noise(1300.0, 0.08, 0.2 * vol * vol, pan, Filter::Lowpass);
     } else {
-        sound::gunshot(game::with(|g| io::gun_at(g.io.who[0].level)));
+        sound::gunshot(game::with(|g| match g.mode {
+            Mode::Raid => g.raid.units[0].arm().model,
+            _ => io::gun_at(g.io.who[0].level),
+        }));
     }
 }
 
@@ -250,10 +276,28 @@ fn level_up(app: App, level: u32) {
     app.save_arena();
 }
 
+fn round_over(app: App, won: bool) {
+    let why = game::with(|g| match g.raid.last {
+        Some((_, Why::Exploded)) => "The bomb went off.",
+        Some((_, Why::Defused)) => "The bomb was defused.",
+        Some((_, Why::TimeUp)) => "Time ran out before the bomb was planted.",
+        _ if won => "All opponents are down.",
+        _ => "Your team is down.",
+    });
+    let swap = game::with(|g| g.raid.round == HALF_TIME);
+    let small = if swap { format!("{why} The teams swap sides.") } else { why.into() };
+    app.live.update_value(|l| l.banner(if won { "Round won" } else { "Round lost" }, small, 4000.0));
+    if won {
+        sound::chime(&[523.0, 659.0, 784.0], 110, 0.3, 0.2);
+    } else {
+        sound::chime(&[392.0, 330.0, 262.0], 140, 0.3, 0.2);
+    }
+}
+
 fn happen(app: App, Heard { event, pan, dist }: Heard) {
     let vol = (1.2 - dist / 40.0).clamp(0.15, 1.0);
     match event {
-        Event::Shot { ghost, .. } if app.mode.get_untracked() == Mode::Arena => arena_shot(app, ghost, vol, pan),
+        Event::Shot { ghost, .. } if app.mode.get_untracked() != Mode::Loop => arena_shot(app, ghost, vol, pan),
         Event::Shot { ghost: true, .. } => {
             noise(1500.0, 0.09, 0.16 * vol, pan, Filter::Lowpass);
             tone(300.0, 90.0, 0.08, 0.08 * vol, Wave::Triangle, pan);
@@ -324,11 +368,33 @@ fn happen(app: App, Heard { event, pan, dist }: Heard) {
             hud::pulse("flash", 400.0, 0.6);
             tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, 0.0);
         }
-        Event::Frag { killer: 0, victim, xp } => news(app, format!("{} down: +{xp} EXP", io::NAMES[victim]), true),
+        Event::Frag { killer: 0, victim, xp } => {
+            let prize = if app.arena() { format!("+{xp} EXP") } else { format!("+${xp}") };
+            news(app, format!("{} down: {prize}", io::NAMES[victim]), true);
+        }
         Event::Frag { victim: 0, .. } => {}
         Event::Frag { killer, victim, .. } => {
             news(app, format!("{} took down {}", io::NAMES[killer], io::NAMES[victim]), false);
         }
         Event::Orb => tone(900.0, 1500.0, 0.07, 0.1, Wave::Triangle, 0.0),
+        Event::RoundStart => {
+            app.face_forward();
+            app.live.update_value(Live::clear_text);
+            app.hud.feed.update(Vec::clear);
+            tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, 0.0);
+        }
+        Event::Beep { .. } => tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, pan),
+        Event::Planted { .. } => {
+            sound::chime(&[988.0, 988.0, 1318.0], 130, 0.12, 0.2);
+            app.live.update_value(|l| l.banner("The bomb is planted", "", 2200.0));
+        }
+        Event::Defused { .. } => tone(1318.0, 660.0, 0.3, 0.2, Wave::Triangle, 0.0),
+        Event::Exploded { .. } => {
+            noise(260.0, 1.0, 0.9 * vol.max(0.4), pan, Filter::Lowpass);
+            tone(110.0, 28.0, 0.9, 0.7 * vol.max(0.4), Wave::Sine, pan);
+            js::vibrate(200);
+        }
+        Event::RoundOver { won } => round_over(app, won),
+        Event::MatchOver => app.open_menu(Menu::MatchOver(game::with(|g| g.raid.score))),
     }
 }

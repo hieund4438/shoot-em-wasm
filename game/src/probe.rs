@@ -1,4 +1,4 @@
-//! Numbers about the running game for browser tests, built only with the `probe` feature.
+//! Numbers about the running game, and a shortcut, for browser tests, built only with the `probe` feature.
 
 use sim::{Phase, Sim, io};
 use wasm_bindgen::prelude::*;
@@ -97,4 +97,54 @@ pub fn blips() -> Vec<f32> {
         v.extend([0.0, p.pos.x, p.pos.z, p.yaw]);
         v
     })
+}
+
+/// The bomb mode: stage, round, both scores, both teams left, bomb state (0 carried to 4 exploded),
+/// whether the player attacks, its health, money and gun, the watched fighter and recoil upwards.
+#[wasm_bindgen]
+pub fn raid_state() -> Vec<f32> {
+    use sim::raid::Bomb;
+    with(|g| {
+        let (r, u) = (&g.raid, &g.raid.units[0]);
+        let bomb = match r.bomb {
+            Bomb::Carried(_) => 0,
+            Bomb::Dropped(_) => 1,
+            Bomb::Planted { .. } => 2,
+            Bomb::Defused(_) => 3,
+            Bomb::Exploded(_) => 4,
+        };
+        [r.stage as u32, r.round, r.score[0], r.score[1], r.alive(0) as u32, r.alive(1) as u32, bomb,
+            r.attacking(0) as u32, u.hp as u32, u.money, u.arm as u32, r.watched() as u32]
+        .into_iter()
+        .map(|n| n as f32)
+        .chain([u.recoil.y])
+        .collect()
+    })
+}
+
+/// Puts the player on site A with the bomb, or next to it once it is planted.
+#[wasm_bindgen]
+pub fn raid_cheat() {
+    use sim::raid::{Bomb, SITES};
+    with(|g| {
+        let at = match g.raid.bomb {
+            Bomb::Planted { at, .. } => at,
+            _ => SITES[0],
+        };
+        if g.raid.attacking(0) && !matches!(g.raid.bomb, Bomb::Planted { .. }) {
+            g.raid.bomb = Bomb::Carried(0);
+        }
+        g.raid.units[0].pos = at;
+    });
+}
+
+/// Takes down a whole team at once: 0 for the player's, 1 for the other.
+#[wasm_bindgen]
+pub fn raid_wipe(side: usize) {
+    use sim::raid::TEAM;
+    with(|g| {
+        for u in &mut g.raid.units[side * TEAM..][..TEAM] {
+            u.hp = 0.0;
+        }
+    });
 }

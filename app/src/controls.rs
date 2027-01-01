@@ -2,8 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use game::Mode;
 use leptos::prelude::*;
-use sim::{Input, Vec2};
+use sim::{Input, Vec2, raid::SHOP};
 use web_sys::{Element, KeyboardEvent, PointerEvent};
 
 use crate::{
@@ -42,6 +43,8 @@ pub struct Controls {
     reload: bool,
     mouse_fire: bool,
     fire_button: bool,
+    /// The on-screen button for planting and defusing.
+    act_button: bool,
     stick: Option<Stick>,
     /// Last position of each finger that turns the view.
     drags: HashMap<i32, (f64, f64)>,
@@ -53,6 +56,7 @@ impl Controls {
         self.held.clear();
         self.mouse_fire = false;
         self.fire_button = false;
+        self.act_button = false;
     }
 
     fn turn(&mut self, left: f64, up: f64) {
@@ -90,6 +94,7 @@ impl Controls {
             pitch: self.pitch as f32,
             fire: fire && !self.wait,
             auto_fire,
+            act: self.act_button || self.held.contains("KeyE"),
             ..Input::default()
         };
         let (jump, reload) = (std::mem::take(&mut self.jump), std::mem::take(&mut self.reload));
@@ -102,7 +107,7 @@ impl Controls {
 }
 
 fn end_loop(app: App) {
-    if !app.arena() {
+    if app.mode.get_untracked() == Mode::Loop {
         game::with(|g| g.sim.end_loop_now());
     }
 }
@@ -120,7 +125,7 @@ pub fn listen(app: App) {
         if key == "Escape" || key == "KeyP" {
             return app.pause();
         }
-        if ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyQ", "Space"].contains(&&*key) || key.starts_with("Arrow") {
+        if ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "KeyQ", "KeyE", "Space"].contains(&&*key) || key.starts_with("Arrow") {
             e.prevent_default();
         }
         if e.repeat() {
@@ -128,6 +133,15 @@ pub fn listen(app: App) {
         }
         if key == "KeyQ" {
             end_loop(app);
+        }
+        if app.mode.get_untracked() == Mode::Raid {
+            let digit = key.strip_prefix("Digit").and_then(|d| d.parse::<usize>().ok());
+            if let Some(item) = digit.and_then(|d| SHOP.get(d.wrapping_sub(1))) {
+                game::with(|g| g.raid.buy(0, *item));
+            }
+            if key == "Enter" {
+                game::with(|g| g.raid.ready());
+            }
         }
         c.update_value(|c| {
             c.wait = false;
@@ -293,6 +307,8 @@ pub fn TouchControls() -> impl IntoView {
                 view! { <path d="M5 14l7-8 7 8M12 6v14"/> }.into_any())}
             {button("load", "Reload", "", |app, on| app.controls.update_value(|c| c.reload |= on),
                 view! { <path d="M8 21V9l4-6 4 6v12zM8 16h8"/> }.into_any())}
+            {button("use", "Plant or defuse", "rd", |app, on| app.controls.update_value(|c| c.act_button = on),
+                view! { <rect x="4" y="9" width="16" height="10" rx="1"/><path d="M9 9V6h6v3M8 14h3M15 13v2"/> }.into_any())}
             {button("skip", "Rewind now", "loop", |app, on| if on { end_loop(app) },
                 view! { <path d="M12 6l-8 6 8 6zM21 6l-8 6 8 6z"/> }.into_any())}
         </div>

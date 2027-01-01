@@ -18,7 +18,7 @@ use bevy::{
 };
 use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase};
 
-use crate::{Lens, Mode, guns, view_io, with};
+use crate::{Lens, Mode, guns, view_io, view_raid, with};
 
 const SKY: Color = Color::srgb(0.96, 0.76, 0.56);
 
@@ -134,8 +134,9 @@ pub fn run(low: bool) {
                 advance,
                 (camera, gun, sky, roots, fx, spin),
                 (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
-                (view_io::bots, view_io::guns, view_io::orbs)
-                    .run_if(|| with(|g| g.mode == Mode::Arena)),
+                (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
+                view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
+                view_raid::bomb.run_if(|| with(|g| g.mode == Mode::Raid)),
             )
                 .chain(),
         )
@@ -214,6 +215,7 @@ fn setup(
 
     let loop_root = cmd.spawn((Root(Mode::Loop), Transform::default(), Visibility::Hidden)).id();
     let io_root = cmd.spawn((Root(Mode::Arena), Transform::default(), Visibility::Hidden)).id();
+    let raid_root = cmd.spawn((Root(Mode::Raid), Transform::default(), Visibility::Hidden)).id();
     let world = cmd.spawn((Transform::default(), Visibility::default())).id();
     cmd.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(600.0, 600.0))),
@@ -231,8 +233,11 @@ fn setup(
             ));
         };
     let floor_tex = images.add(tiles());
-    let places =
-        [(loop_root, ARENA, sim::solids()), (io_root, sim::io::HALF, sim::io::solids())];
+    let places = [
+        (loop_root, ARENA, sim::solids()),
+        (io_root, sim::io::HALF, sim::io::solids()),
+        (raid_root, sim::io::HALF, sim::raid::solids()),
+    ];
     for (root, half, solids) in places {
         // floor with a tile grid
         let floor = mats.add(StandardMaterial {
@@ -252,7 +257,7 @@ fn setup(
             let (c, size) = ((s.min + s.max) / 2.0, s.max - s.min);
             let m = match size.y {
                 y if y > 2.9 => &brick,
-                // shipping containers, only in the big arena
+                // shipping containers, only on the big maps
                 y if y > 2.5 => &container,
                 _ => &clay,
             };
@@ -345,7 +350,8 @@ fn setup(
         cam.insert((Hdr, Bloom { intensity: 0.12, ..Bloom::NATURAL }));
     }
     cam.with_child((Gun(None), Transform::default(), Visibility::default()));
-    view_io::setup(&mut cmd, &kit, io_root);
+    view_io::setup(&mut cmd, &kit, io_root, raid_root);
+    view_raid::setup(&mut cmd, &kit, raid_root);
 
     for i in 0..MAX_LOOPS {
         cmd.spawn((ChildOf(loop_root), Ghost(i), Transform::default(), Visibility::Hidden)).with_children(|g| {
@@ -433,6 +439,7 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
         let events = match g.mode {
             Mode::Loop => std::mem::take(&mut g.sim.events),
             Mode::Arena => std::mem::take(&mut g.io.events),
+            Mode::Raid => std::mem::take(&mut g.raid.events),
         };
         for e in &events {
             g.hear(e);
@@ -483,10 +490,17 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
                 let at = with(|g| g.io.who[0].pos);
                 spark(at + Vec3::Y * 0.6, 24, 6.0, 0.12, &kit.weak);
             }
+            Event::Exploded { at } => {
+                clock.shake = 1.0;
+                spark(at + Vec3::Y, 60, 26.0, 0.9, &kit.weak);
+                spark(at + Vec3::Y, 50, 18.0, 1.2, &kit.hot);
+                spark(at + Vec3::Y, 40, 12.0, 1.0, &kit.dark);
+            }
+            Event::Defused { at } => spark(at + Vec3::Y * 0.3, 20, 5.0, 0.08, &kit.teal),
             _ => {}
         }
     }
-    let arena = with(|g| g.mode == Mode::Arena);
+    let arena = with(|g| g.mode != Mode::Loop);
     for (from, to, ghost) in tracers {
         // Start at the gun, not between the eyes.
         let d = (to - from).normalize_or_zero();
@@ -522,6 +536,19 @@ fn camera(
             }
             let live = !g.paused;
             let (yaw, pitch) = if live { (g.input.yaw, g.input.pitch) } else { (me.yaw, me.pitch) };
+            return (at, yaw, pitch);
+        }
+        if g.mode == Mode::Raid {
+            let who = g.raid.watched();
+            let u = &g.raid.units[who];
+            let at = u.prev.lerp(u.pos, clock.acc / DT);
+            if !u.alive() {
+                return (at - Vec3::Y * 0.9, u.yaw, 0.12);
+            }
+            if who == 0 && !g.paused {
+                return (at, g.input.yaw + u.recoil.x, g.input.pitch + u.recoil.y);
+            }
+            let (yaw, pitch) = u.aim();
             return (at, yaw, pitch);
         }
         let s = &g.sim;
@@ -569,6 +596,10 @@ fn gun(
             let part = p.reload as f32 / p.gun().reload as f32;
             (part, p.vel, p.alive(), sim::io::gun_at(p.level))
         }
+        Mode::Raid => {
+            let u = &g.raid.units[g.raid.watched()];
+            (u.reload as f32 / u.arm().gun.reload as f32, u.vel, u.alive(), u.arm().model)
+        }
     });
     let (id, mut held, mut t, mut vis) = gun.into_inner();
     if held.0 != Some(model) {
@@ -614,6 +645,7 @@ fn sky(
     let secs = with(|g| match g.mode {
         Mode::Loop => g.sim.view_tick() as f32 * DT,
         Mode::Arena => 10.0 - 9.0 * (g.io.tick as f32 * DT / 600.0 * TAU).cos(),
+        Mode::Raid => 7.0,
     });
     let a = 0.6 + secs / 20.0 * 1.9;
     let from = Vec3::new(a.cos() * 0.9, 0.75, a.sin() * 0.9);

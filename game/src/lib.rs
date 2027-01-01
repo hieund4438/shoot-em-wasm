@@ -6,15 +6,18 @@ mod guns;
 mod probe;
 mod view;
 mod view_io;
+mod view_raid;
 
 use std::cell::RefCell;
 
-use sim::{Event, Input, Phase, Sim, Vec3, io, io::Io};
+use sim::{Event, Input, Phase, Sim, Vec3, io, io::Io, raid::{self, Raid}};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
     Loop,
     Arena,
+    /// Five against five with a bomb.
+    Raid,
 }
 
 /// Where the camera was in the last frame, to place name tags.
@@ -46,6 +49,7 @@ pub struct Tag {
     pub y: f32,
     /// 0 to 1.
     pub health: f32,
+    /// 0 where there are no levels.
     pub level: u32,
     pub dist: f32,
 }
@@ -54,6 +58,7 @@ pub struct Shared {
     pub mode: Mode,
     pub sim: Sim,
     pub io: Io,
+    pub raid: Raid,
     pub lens: Lens,
     pub input: Input,
     pub paused: bool,
@@ -69,6 +74,7 @@ thread_local! {
         mode: Mode::Arena,
         sim: Sim::new(0),
         io: Io::new(1, 0, 1),
+        raid: Raid::new(1),
         lens: Lens::default(),
         input: Input::default(),
         paused: true,
@@ -105,6 +111,14 @@ pub fn start_arena(level: u32, xp: u32, seed: u32) {
     });
 }
 
+pub fn start_raid(seed: u32) {
+    with(|g| {
+        g.mode = Mode::Raid;
+        g.raid = Raid::new(seed);
+        g.face_forward();
+    });
+}
+
 pub fn retry_wave() {
     with(|g| {
         g.sim.retry_wave();
@@ -112,32 +126,39 @@ pub fn retry_wave() {
     });
 }
 
-/// Name tags of the bots the player can see.
+/// Name tags: in the arena the bots the player can see, in the bomb mode all living teammates.
 pub fn tags() -> Vec<Tag> {
-    with(|g| {
-        let l = g.lens;
-        let (sy, cy) = l.yaw.sin_cos();
-        let (sp, cp) = l.pitch.sin_cos();
-        let mut tags = vec![];
-        for (fighter, f) in g.io.who.iter().enumerate().skip(1) {
-            let d = f.pos + Vec3::Y * 2.15 - l.pos;
-            let right = d.x * cy - d.z * sy;
-            let flat = -d.x * sy - d.z * cy;
-            let ahead = flat * cp + d.y * sp;
-            let up = d.y * cp - flat * sp;
-            let dist = d.length();
-            if !f.alive() || ahead < 0.5 || dist > 45.0 || !g.io.sees(0, fighter) {
-                continue;
-            }
-            let x = 0.5 + right / (ahead * l.tan_y * l.aspect) * 0.5;
-            let y = 0.5 - up / (ahead * l.tan_y) * 0.5;
-            if (-0.1..1.1).contains(&x) && (-0.1..1.1).contains(&y) {
-                let health = f.hp / io::max_hp(f.level);
-                tags.push(Tag { fighter, x, y, health, level: f.level, dist });
-            }
-        }
-        tags
+    with(|g| match g.mode {
+        Mode::Loop => vec![],
+        Mode::Arena => (1..io::FIGHTERS)
+            .filter(|&i| g.io.who[i].alive() && g.io.sees(0, i))
+            .filter_map(|i| {
+                let f = &g.io.who[i];
+                g.lens.tag(i, f.pos, f.hp / io::max_hp(f.level), f.level).filter(|t| t.dist < 45.0)
+            })
+            .collect(),
+        Mode::Raid => (1..raid::TEAM)
+            .filter(|&i| g.raid.units[i].alive() && i != g.raid.watched())
+            .filter_map(|i| g.lens.tag(i, g.raid.units[i].pos, g.raid.units[i].hp / 100.0, 0))
+            .collect(),
     })
+}
+
+impl Lens {
+    /// The tag over somebody standing at `pos`, if it is on the screen.
+    fn tag(&self, fighter: usize, pos: Vec3, health: f32, level: u32) -> Option<Tag> {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        let d = pos + Vec3::Y * 2.15 - self.pos;
+        let right = d.x * cy - d.z * sy;
+        let flat = -d.x * sy - d.z * cy;
+        let ahead = flat * cp + d.y * sp;
+        let up = d.y * cp - flat * sp;
+        let x = 0.5 + right / (ahead * self.tan_y * self.aspect) * 0.5;
+        let y = 0.5 - up / (ahead * self.tan_y) * 0.5;
+        let shown = ahead > 0.5 && (-0.1..1.1).contains(&x) && (-0.1..1.1).contains(&y);
+        shown.then(|| Tag { fighter, x, y, health, level, dist: d.length() })
+    }
 }
 
 impl Shared {
@@ -152,9 +173,19 @@ impl Shared {
             }
             return;
         }
+        if self.mode == Mode::Raid {
+            let round = self.raid.round;
+            self.raid.step(&input);
+            if self.raid.round != round {
+                self.face_forward();
+            }
+            return;
+        }
         let before = self.sim.phase;
         self.sim.step(&input);
         if self.sim.phase == Phase::Ready && before != Phase::Ready {
+            // Keys still held from the last loop must not start this one before the page lets go of them.
+            (self.input.mv, self.input.fire) = (sim::Vec2::ZERO, false);
             self.face_forward();
         }
     }
@@ -164,6 +195,7 @@ impl Shared {
         let yaw = match self.mode {
             Mode::Loop => self.sim.player.yaw,
             Mode::Arena => self.io.who[0].yaw,
+            Mode::Raid => self.raid.units[0].yaw,
         };
         (self.input.yaw, self.input.pitch) = (yaw, 0.0);
     }
@@ -172,6 +204,10 @@ impl Shared {
         let (eye, yaw) = match self.mode {
             Mode::Loop => (self.sim.player.eye(), self.sim.player.yaw),
             Mode::Arena => (self.io.who[0].eye(), self.io.who[0].yaw),
+            Mode::Raid => {
+                let u = &self.raid.units[self.raid.watched()];
+                (u.eye(), u.yaw)
+            }
         };
         let at = match e {
             Event::Shot { from, .. } | Event::Hurt { from } => *from,
@@ -179,7 +215,9 @@ impl Shared {
             | Event::Blocked { at, .. }
             | Event::Kill { at, .. }
             | Event::EnemyShot { at }
-            | Event::Latched { at } => *at,
+            | Event::Latched { at }
+            | Event::Beep { at }
+            | Event::Exploded { at } => *at,
             _ => eye,
         };
         let d = at - eye;

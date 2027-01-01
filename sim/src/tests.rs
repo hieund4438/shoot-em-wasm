@@ -14,6 +14,7 @@ const WALK: Input = Input {
     jump: false,
     reload: false,
     auto_fire: false,
+    act: false,
 };
 
 #[test]
@@ -146,6 +147,7 @@ fn bot(s: &Sim, seed: u32, yaw: &mut f32, pitch: &mut f32) -> Input {
         jump: !clear && s.tick % 50 == 0,
         reload: false,
         auto_fire: s.tick % 60 > 8,
+        act: false,
     }
 }
 

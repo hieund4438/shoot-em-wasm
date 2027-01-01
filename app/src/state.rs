@@ -21,6 +21,8 @@ pub enum Menu {
     OutOfLoops,
     /// With the number of loops used.
     Won(usize),
+    /// The bomb mode's final score, the player's team first.
+    MatchOver([u32; 2]),
 }
 
 /// Handles to the shared state; cheap to copy into every closure.
@@ -116,7 +118,7 @@ impl App {
     pub fn resume(&self) {
         let (app, touch) = (*self, self.touch.get_untracked());
         sound::enable(self.sound.get_untracked());
-        let looping = !self.arena();
+        let looping = self.mode.get_untracked() == Mode::Loop;
         self.controls.update_value(|c| c.wait = looping);
         self.rewinding.set(looping && game::with(|g| g.sim.phase == Phase::Rewind));
         self.note.set("");
@@ -139,6 +141,7 @@ impl App {
         match self.menu.get_untracked() {
             Menu::OutOfLoops => game::retry_wave(),
             Menu::Won(_) => self.begin_loop(0),
+            Menu::MatchOver(_) => self.begin_raid(),
             Menu::Start | Menu::Paused => {}
         }
         self.resume();
@@ -154,6 +157,12 @@ impl App {
         let Saved { level, xp } = self.saved.get_untracked().unwrap_or_default();
         game::start_arena(level, xp, (js_sys::Math::random() * 1e9) as u32);
         self.enter_mode(Mode::Arena);
+        self.face_forward();
+    }
+
+    pub fn begin_raid(&self) {
+        game::start_raid((js_sys::Math::random() * 1e9) as u32);
+        self.enter_mode(Mode::Raid);
         self.face_forward();
     }
 
@@ -182,6 +191,7 @@ impl App {
         let yaw = game::with(|g| match g.mode {
             Mode::Loop => g.sim.player.yaw,
             Mode::Arena => g.io.who[0].yaw,
+            Mode::Raid => g.raid.units[0].yaw,
         });
         self.controls.update_value(|c| {
             c.yaw = yaw as f64;

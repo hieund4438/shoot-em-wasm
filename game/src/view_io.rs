@@ -1,34 +1,84 @@
-//! Bots and EXP orbs of the arena mode.
+//! Bots, in the arena and the bomb mode, and the arena's EXP orbs.
 
 use bevy::{light::NotShadowCaster, prelude::*};
 use sim::{
-    DT,
+    DT, Vec3 as Point,
     io::{FIGHTERS, MAX_ORBS, gun_at},
+    raid::{Bomb, TEAM, UNITS},
 };
 
 use crate::{
-    guns,
+    Mode, Shared, guns,
     view::{Clock, Kit},
     with,
 };
 
+/// A bot by number. There is one set for each mode, and only the current mode's is moved.
 #[derive(Component)]
-pub struct Bot(usize);
+pub struct Bot(Mode, usize);
 #[derive(Component)]
 pub struct BotLeg(usize, f32);
 /// Holds the gun model a bot carries now.
 #[derive(Component)]
 pub struct BotGun(usize, Option<usize>);
-/// Floats over the leader.
+/// Floats over the leader, or over a teammate with the bomb.
 #[derive(Component)]
 pub struct Crown(usize);
 #[derive(Component)]
 pub struct OrbView(usize);
 
-pub fn setup(cmd: &mut Commands, kit: &Kit, root: Entity) {
-    for i in 1..FIGHTERS {
-        let shirt = &kit.shirts[(i - 1) % kit.shirts.len()];
-        cmd.spawn((ChildOf(root), Bot(i), Transform::default(), Visibility::Hidden)).with_children(
+/// What there is to draw about a bot.
+struct Look {
+    prev: Point,
+    pos: Point,
+    vel: Point,
+    yaw: f32,
+    pitch: f32,
+    shown: bool,
+    /// Ticks since it was last hit.
+    hit: u32,
+    gun: usize,
+    crown: bool,
+}
+
+fn look(g: &Shared, i: usize) -> Option<Look> {
+    if g.mode == Mode::Raid {
+        let r = &g.raid;
+        let u = r.units.get(i)?;
+        return Some(Look {
+            prev: u.prev,
+            pos: u.pos,
+            vel: u.vel,
+            yaw: u.yaw,
+            pitch: u.pitch,
+            shown: u.alive() && i != r.watched(),
+            hit: r.tick.saturating_sub(u.hit_at),
+            gun: u.arm().model,
+            crown: r.bomb == Bomb::Carried(i) && i < TEAM,
+        });
+    }
+    let f = g.io.who.get(i)?;
+    Some(Look {
+        prev: f.prev,
+        pos: f.pos,
+        vel: f.vel,
+        yaw: f.yaw,
+        pitch: f.pitch,
+        // Blink while protected after coming back.
+        shown: f.alive() && (f.safe == 0 || f.safe / 6 % 2 == 0),
+        hit: g.io.tick.saturating_sub(f.hit_at),
+        gun: gun_at(f.level),
+        crown: g.io.rank(i) == 1,
+    })
+}
+
+pub fn setup(cmd: &mut Commands, kit: &Kit, arena: Entity, raid: Entity) {
+    let arena_bots = (1..FIGHTERS).map(|i| (Mode::Arena, arena, i, (i - 1) % kit.shirts.len()));
+    // Blue for the player's team and red for the other one.
+    let raid_bots = (1..UNITS).map(|i| (Mode::Raid, raid, i, if i < TEAM { 1 } else { 0 }));
+    for (mode, root, i, shirt) in arena_bots.chain(raid_bots) {
+        let shirt = &kit.shirts[shirt];
+        cmd.spawn((ChildOf(root), Bot(mode, i), Transform::default(), Visibility::Hidden)).with_children(
             |b| {
                 let mut part = |mesh: &Handle<Mesh>, m: &Handle<StandardMaterial>, p: [f32; 3], s: [f32; 3]| {
                     b.spawn((
@@ -82,7 +132,7 @@ pub fn setup(cmd: &mut Commands, kit: &Kit, root: Entity) {
     }
     for i in 0..MAX_ORBS {
         cmd.spawn((
-            ChildOf(root),
+            ChildOf(arena),
             OrbView(i),
             Mesh3d(kit.orb.clone()),
             MeshMaterial3d(kit.teal.clone()),
@@ -102,23 +152,21 @@ pub fn bots(
     with(|g| {
         let part = clock.acc / DT;
         for (b, mut t, mut v) in &mut bots {
-            let f = &g.io.who[b.0];
-            // Blink while protected after coming back.
-            let shown = f.alive() && (f.safe == 0 || f.safe / 6 % 2 == 0);
-            v.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+            let Some(f) = look(g, b.1).filter(|_| b.0 == g.mode) else { continue };
+            v.set_if_neq(if f.shown { Visibility::Inherited } else { Visibility::Hidden });
             t.translation = f.prev.lerp(f.pos, part);
             t.rotation = Quat::from_rotation_y(f.yaw);
-            let since = g.io.tick.saturating_sub(f.hit_at) as f32;
-            t.scale = Vec3::splat(1.0 + 0.10 * (1.0 - since / 6.0).max(0.0));
+            t.scale = Vec3::splat(1.0 + 0.10 * (1.0 - f.hit as f32 / 6.0).max(0.0));
         }
         for (l, mut t) in &mut legs {
-            let pace = g.io.who[l.0].vel.with_y(0.0).length() / 7.0;
+            let Some(f) = look(g, l.0) else { continue };
+            let pace = f.vel.with_y(0.0).length() / 7.0;
             let swing = (clock.time * 13.0 + l.0 as f32).sin() * 0.8 * pace.min(1.0);
             t.rotation = Quat::from_rotation_x(swing * l.1);
         }
         for (c, mut v) in &mut crowns {
-            let top = g.io.rank(c.0) == 1;
-            v.set_if_neq(if top { Visibility::Inherited } else { Visibility::Hidden });
+            let on = look(g, c.0).is_some_and(|f| f.crown);
+            v.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
         }
     });
 }
@@ -126,12 +174,11 @@ pub fn bots(
 pub fn guns(mut cmd: Commands, kit: Res<Kit>, mut q: Query<(Entity, &mut BotGun, &mut Transform)>) {
     with(|g| {
         for (id, mut held, mut t) in &mut q {
-            let f = &g.io.who[held.0];
-            let model = gun_at(f.level);
-            if held.1 != Some(model) {
-                held.1 = Some(model);
+            let Some(f) = look(g, held.0) else { continue };
+            if held.1 != Some(f.gun) {
+                held.1 = Some(f.gun);
                 cmd.entity(id).despawn_related::<Children>();
-                guns::build(&mut cmd, &kit, id, model, true);
+                guns::build(&mut cmd, &kit, id, f.gun, true);
             }
             t.rotation = Quat::from_rotation_x(f.pitch);
         }

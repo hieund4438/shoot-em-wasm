@@ -28,6 +28,7 @@ fn Page(app: App) -> impl IntoView {
         <div id="page"
             class:arena=move || app.mode.get() == game::Mode::Arena
             class:looping=move || app.mode.get() == game::Mode::Loop
+            class:raid=move || app.mode.get() == game::Mode::Raid
             class:touch=move || app.touch.get()
             class:rewind=move || app.rewinding.get()
         >
