@@ -7,7 +7,7 @@ use leptos::prelude::*;
 use sim::{
     Input, io,
     lan::{Lobby, NAME, ToPage, ToServer, pack, unpack},
-    raid::{TEAM, UNITS, renumber},
+    raid::{MAPS, TEAM, UNITS, renumber},
 };
 use web_sys::{BinaryType, WebSocket};
 
@@ -199,6 +199,14 @@ pub fn LanPanel() -> impl IntoView {
             </div>
         }
     };
+    let map = move |k: usize| {
+        let chosen = move || lobby.with(|l| l.map == k).to_string();
+        let closed = move || !seated() || playing();
+        view! {
+            <button id=format!("lanMap{k}") title=MAPS[k].about aria-pressed=chosen disabled=closed
+                on:click=move |_| lan.send(&ToServer::Map(k))>{MAPS[k].name}</button>
+        }
+    };
     let can_start = move || seated() && !playing() && app.menu.get() == Menu::Start;
     let status = move || {
         if offline() {
@@ -217,6 +225,7 @@ pub fn LanPanel() -> impl IntoView {
         <div id="lan">
             <label>"Your name " <input id="name" type="text" maxlength=NAME placeholder="Player" prop:value=move || lan.name.get() on:change=rename/></label>
             <div id="teams">{team(0)}{team(1)}</div>
+            <div class="row" id="lanMaps"><b>"Map"</b>{(0..MAPS.len()).map(map).collect_view()}</div>
             <p id="lanStatus" role="status">{status}</p>
             <button class="go" id="lanStart" class:off=move || !can_start() on:click=move |_| lan.send(&ToServer::Start)>"Start the match"</button>
             <div class="row" class:off=move || !seated()>

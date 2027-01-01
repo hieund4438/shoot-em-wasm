@@ -145,6 +145,33 @@ pub struct Map {
     pub(crate) watch: [Vec3; 3],
 }
 
+/// What a minimap shows where a solid stands.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Patch {
+    Wall,
+    /// Low enough to see over.
+    Cover,
+    /// Floor of the upper storey.
+    Upstairs,
+}
+
+impl Patch {
+    /// For a map with an upper floor at `deck`. `None` where the floor below matters more.
+    pub fn of(s: &Solid, deck: Option<f32>) -> Option<Self> {
+        if deck == Some(s.max.y) {
+            return Some(Patch::Upstairs);
+        }
+        let on_deck = deck == Some(s.min.y);
+        if s.min.y > 1.9 && !on_deck {
+            // A roof or an arch.
+            return None;
+        }
+        // Cover upstairs is as tall as it looks from there.
+        let tall = s.max.y - if on_deck { s.min.y } else { 0.0 };
+        Some(if tall > 2.5 { Patch::Wall } else { Patch::Cover })
+    }
+}
+
 pub static MAPS: [&Map; 2] = [&DEPOT, &town::MAP];
 /// Index of the town in [`MAPS`].
 pub const TOWN: usize = 1;

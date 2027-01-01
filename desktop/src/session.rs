@@ -49,7 +49,7 @@ fn remote() -> bool {
 
 impl Session {
     pub fn new() -> Self {
-        new_match();
+        new_match(0);
         Self {
             screen: Screen::Home,
             server: None,
@@ -77,8 +77,8 @@ impl Session {
         });
     }
 
-    pub fn solo(&mut self) {
-        new_match();
+    pub fn solo(&mut self, map: usize) {
+        new_match(map);
         self.names = default_names();
         self.open(Screen::Playing);
     }
@@ -115,7 +115,7 @@ impl Session {
         (self.link, self.server, self.side, self.online) = (None, None, None, false);
         self.lobby = Lobby::default();
         self.names = default_names();
-        new_match();
+        new_match(0);
         self.open(Screen::Home);
     }
 
@@ -184,7 +184,7 @@ impl Session {
                 self.online = false;
                 self.lobby = Lobby::default();
                 if remote() {
-                    new_match();
+                    new_match(0);
                 }
                 // Ready to go on once the server answers again.
                 self.open(Screen::Lobby);
@@ -198,9 +198,9 @@ impl Session {
 }
 
 /// A match against bots, which also is the background of the menu.
-fn new_match() {
+fn new_match(map: usize) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    game::start_raid(0, now.subsec_nanos() ^ now.as_secs() as u32);
+    game::start_raid(map, now.subsec_nanos() ^ now.as_secs() as u32);
 }
 
 /// The bot at a place in the server's numbering, which has the same name for everybody.
