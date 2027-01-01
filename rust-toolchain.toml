@@ -1,0 +1,6 @@
+# Rust 1.101 and later need GNU ld 2.44 or later for Windows programs. With the older one in Ubuntu 24.04
+# they build without a warning and crash at the start (https://github.com/rust-lang/rust/issues/168217).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+targets = ["wasm32-unknown-unknown", "x86_64-pc-windows-gnu"]

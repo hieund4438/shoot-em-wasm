@@ -60,10 +60,9 @@ People can join during a match, and when somebody leaves, a bot takes over. A ro
 
 ## Build and run
 
-You need Rust and Node.js, and Bash to run the build script.
+You need Rust and Node.js, and Bash to run the build script. `rustup` fetches the Rust version in `rust-toolchain.toml` by itself.
 
 ```sh
-rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.132 --locked   # must match Cargo.lock
 ./build.sh
 npx http-server dist
@@ -75,7 +74,7 @@ Then open the address that `http-server` prints.
 - If `wasm-opt` from [Binaryen](https://github.com/WebAssembly/binaryen) is on your `PATH`, release builds use it to shrink the file. This step is slow.
 - `node package.mjs` packs `dist/` into the single file that releases offer.
 - Tilt aiming needs a secure page (HTTPS or localhost).
-- `cargo run --release -p server` starts the LAN server. It contains the page from `dist/`, so run `build.sh` first. To build the `.exe` on Linux, install `mingw-w64`, run `rustup target add x86_64-pc-windows-gnu` and add `--target x86_64-pc-windows-gnu` to `cargo build --release -p server`.
+- `cargo run --release -p server` starts the LAN server. It contains the page from `dist/`, so run `build.sh` first. To build the `.exe` on Linux, install `mingw-w64` and add `--target x86_64-pc-windows-gnu` to `cargo build --release -p server`.
 - `cargo run --release -p desktop` starts the desktop app. It also contains the page from `dist/`, for the browsers that join a match it hosts, and its `.exe` is built the same way with `-p desktop`. On Linux it needs the ALSA development files (`libasound2-dev` on Debian and Ubuntu).
 
 ## Project layout
@@ -106,7 +105,7 @@ Three of the tests let bots play the game and print the results, which helps wit
 
 ## Releases
 
-GitHub Actions tests and builds every pull request, and the built downloads are attached to the run for a week. To publish a new version:
+GitHub Actions tests and builds every pull request and starts the desktop app on Windows, and the built downloads are attached to the run for a week. To publish a new version:
 
 1. Raise `version` in the `Cargo.toml` of all five crates, for example to `0.4.0`, and run `cargo check -p sim` so that `Cargo.lock` follows.
 2. Merge that into `main`.
