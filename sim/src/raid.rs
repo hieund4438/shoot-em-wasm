@@ -32,6 +32,8 @@ const ARMOR: f32 = 0.75;
 /// Bots hurt people less than each other: this is meant to be a relaxed game.
 const MERCY: f32 = 0.8;
 const REACH: f32 = 1.8;
+/// How far bots go out of their way for a better gun on the ground.
+const DETOUR: f32 = 9.0;
 /// Things further up or down than this are on another floor.
 const FLOOR: f32 = 2.0;
 const BLAST: f32 = 16.0;
@@ -301,6 +303,13 @@ pub struct Loaded {
     pub ammo: u32,
 }
 
+/// A gun on the ground.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Drop {
+    pub pos: Vec3,
+    pub gun: Loaded,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Unit {
     pub pos: Vec3,
@@ -329,6 +338,9 @@ pub struct Unit {
     pub recoil: Vec2,
     /// Ticks spent on planting or defusing.
     pub work: u32,
+    /// Whether `act` was already held in the last tick: a gun is picked up when it goes down.
+    #[serde(skip)]
+    acting: bool,
     /// Who took it down in this round, and with which of [`ARMS`].
     pub killer: Option<(usize, usize)>,
     /// Shots in the current spray.
@@ -461,6 +473,8 @@ pub struct Raid {
     /// The team attacking in this half.
     pub attackers: usize,
     pub bomb: Bomb,
+    /// Guns that fighters left behind when they went down. They stay until the round is over.
+    pub drops: Vec<Drop>,
     /// How the last round ended, and who won it.
     pub last: Option<(usize, Why)>,
     losses: [u32; 2],
@@ -506,6 +520,7 @@ impl Raid {
             score: [0; 2],
             attackers: 0,
             bomb: Bomb::Carried(0),
+            drops: vec![],
             last: None,
             losses: [0; 2],
             site: 0,
@@ -569,6 +584,7 @@ impl Raid {
             }
             u.mind = Mind { skill, phase, ..Mind::default() };
         }
+        self.drops.clear();
         self.site = self.rng.below(2);
         self.alarm = None;
         for i in 0..UNITS {
@@ -752,13 +768,16 @@ impl Raid {
         }
     }
 
+    /// Where something that is dropped at `p` ends up: on the floor, where bots can get at it.
+    fn floor(&self, p: Vec3) -> Vec3 {
+        let at = self.grid.spots[self.grid.near(p)];
+        if flat(at, p) < 1.0 { p.with_y(at.y) } else { at }
+    }
+
     fn bomb_ticks(&mut self) {
         match self.bomb {
             Bomb::Carried(i) if !self.units[i].alive() => {
-                let p = self.units[i].pos;
-                // Where bots can get at it, and on the floor.
-                let at = self.grid.spots[self.grid.near(p)];
-                self.bomb = Bomb::Dropped(if flat(at, p) < 1.0 { p.with_y(at.y) } else { at });
+                self.bomb = Bomb::Dropped(self.floor(self.units[i].pos));
             }
             Bomb::Dropped(p) => {
                 let near = |i: &usize| self.attacking(*i) && self.units[*i].alive() && close(self.units[*i].pos, p, 1.2);
@@ -783,6 +802,7 @@ impl Raid {
                             u.hp -= hurt;
                             if !u.alive() {
                                 u.deaths += 1;
+                                self.leave_gun(i);
                             }
                         }
                     }
@@ -807,7 +827,76 @@ impl Raid {
         }
     }
 
+    /// Whoever goes down leaves their best gun behind.
+    fn leave_gun(&mut self, i: usize) {
+        let u = &self.units[i];
+        if let Some(gun) = u.gun(u.best()) {
+            self.drops.push(Drop { pos: self.floor(u.pos), gun });
+        }
+    }
+
+    /// The closest gun within `reach` of unit `i` that passes `want`, as an index in `drops`.
+    fn closest_drop(&self, i: usize, reach: f32, want: impl Fn(&Drop) -> bool) -> Option<usize> {
+        let p = self.units[i].pos;
+        (0..self.drops.len())
+            .filter(|&k| close(self.drops[k].pos, p, reach) && want(&self.drops[k]))
+            .min_by(|&a, &b| flat(self.drops[a].pos, p).total_cmp(&flat(self.drops[b].pos, p)))
+    }
+
+    /// The gun that unit `i` can pick up where it stands, as an index in `drops`. The bomb comes first.
+    pub fn offer(&self, i: usize) -> Option<usize> {
+        let u = &self.units[i];
+        if !u.alive() || !matches!(self.stage, Stage::Live | Stage::Over) || self.job(i).is_some() {
+            return None;
+        }
+        if !self.humans[i] {
+            return self.upgrade(i, REACH);
+        }
+        // The same gun again is only worth it for more rounds.
+        self.closest_drop(i, REACH, |d| {
+            u.gun(slot_for(d.gun.arm)).is_none_or(|old| old.arm != d.gun.arm || old.ammo < d.gun.ammo)
+        })
+    }
+
+    /// The closest gun within `reach` that is better than everything bot `i` has. People on its team who
+    /// are closer go first.
+    fn upgrade(&self, i: usize, reach: f32) -> Option<usize> {
+        let u = &self.units[i];
+        let best = u.gun(u.best()).map_or(0, |g| g.arm);
+        let start = team(i) * TEAM;
+        let taken = |p: Vec3| {
+            (start..start + TEAM)
+                .filter(|&j| j != i && self.humans[j] && self.units[j].alive())
+                .any(|j| flat(self.units[j].pos, p) < flat(u.pos, p).min(DETOUR))
+        };
+        self.closest_drop(i, reach, |d| d.gun.arm > best && !taken(d.pos))
+    }
+
+    /// Take gun `k` off the ground and leave the one from the same slot there.
+    fn pick_up(&mut self, i: usize, k: usize) {
+        let pos = self.floor(self.units[i].pos);
+        let gun = self.drops[k].gun;
+        let u = &mut self.units[i];
+        let slot = slot_for(gun.arm);
+        match u.guns[slot as usize].replace(gun) {
+            Some(gun) => self.drops[k] = Drop { pos, gun },
+            None => {
+                self.drops.swap_remove(k);
+            }
+        }
+        if u.slot != slot {
+            (u.last, u.slot) = (u.slot, slot);
+        }
+        (u.draw, u.reload) = (knife::DRAW, 0);
+        self.tell(To::Only(i), Event::Swap);
+    }
+
     fn act(&mut self, i: usize, input: &Input) {
+        let pressed = input.act && !self.units[i].acting;
+        self.units[i].acting = input.act;
+        if let Some(k) = self.offer(i).filter(|_| pressed) {
+            self.pick_up(i, k);
+        }
         let job = self.job(i).filter(|_| input.act);
         let aimed = input.auto_fire && self.aimed(i);
         let tick = self.tick;
@@ -989,6 +1078,7 @@ impl Raid {
             u.work = 0;
             u.killer = Some((i, with));
             let body = u.pos + Vec3::Y;
+            self.leave_gun(j);
             self.units[i].kills += 1;
             self.pay(i, KILL);
             self.tell(To::By(i), Event::Kill { at: body, kind: Kind::Drone, ghost: false });
@@ -1082,6 +1172,11 @@ impl Raid {
                 self.units[i].mind.via = None;
             }
         }
+        // With the bomb planted there is no time to lose.
+        let detour = if matches!(self.bomb, Bomb::Planted { .. }) { REACH } else { DETOUR };
+        if let Some(k) = self.upgrade(i, detour) {
+            goal = self.drops[k].pos;
+        }
         let goal = self.grid.spots[self.grid.near(goal)];
         if self.units[i].mind.think == 0 {
             let old = self.units[i].mind.target;
@@ -1104,6 +1199,7 @@ impl Raid {
             }
         }
         let job = self.job(i).is_some();
+        let better = !job && self.upgrade(i, REACH).is_some();
         let foe = self.units[i].mind.target.filter(|&j| self.units[j].alive());
         let foe_at = foe.map(|j| self.units[j].pos + Vec3::Y * 1.2);
         let live = self.stage == Stage::Live;
@@ -1162,9 +1258,9 @@ impl Raid {
             u.mind.path.clear();
         } else {
             u.mind.seen = 0;
-            out.act = job && (go == Vec3::ZERO || self.grid.spot(u.pos).is_some());
+            out.act = job && (go == Vec3::ZERO || self.grid.spot(u.pos).is_some()) || better && !u.acting;
             let ahead = if go == Vec3::ZERO { watch - u.pos } else { go };
-            look = Vec2::new(yaw_of(ahead) + (t * 0.8).sin() * 0.45, if out.act { -0.9 } else { 0.0 });
+            look = Vec2::new(yaw_of(ahead) + (t * 0.8).sin() * 0.45, if job && out.act { -0.9 } else { 0.0 });
             out.reload = u.ammo().is_some_and(|a| a * 2 < u.arm().gun.mag);
             out.swap = (u.slot == Slot::Knife).then_some(Swap::To(u.best()));
             u.mind.stuck = if go != Vec3::ZERO && u.vel.length() < 0.8 { u.mind.stuck + 1 } else { 0 };
@@ -1348,6 +1444,53 @@ mod tests {
     }
 
     #[test]
+    fn guns_of_the_fallen_can_be_picked_up_with_the_rounds_in_them() {
+        let mut g = quiet(9);
+        g.units[TEAM].take(5);
+        g.units[TEAM].load(11);
+        g.units[TEAM].pos = g.units[0].pos + Vec3::X;
+        let act = Input { act: true, ..Input::default() };
+        // Keep the round going.
+        g.units[TEAM + 1].hp = 100.0;
+        g.units[TEAM + 1].mind.think = u32::MAX;
+        g.hurt(0, TEAM, 1000.0, Vec3::ZERO, Vec3::ZERO);
+        assert_eq!(g.drops.len(), 1);
+        g.step(&act);
+        assert_eq!((g.units[0].held(), g.units[0].ammo(), g.drops.len()), (5, Some(11), 0));
+        // A gun from the same slot is left in exchange, once for each press.
+        let pos = g.units[0].pos;
+        g.drops.push(Drop { pos, gun: Loaded { arm: 6, ammo: 3 } });
+        g.step(&act);
+        assert_eq!(g.units[0].held(), 5);
+        g.step(&Input::default());
+        g.step(&act);
+        g.step(&act);
+        assert_eq!((g.units[0].held(), g.units[0].ammo()), (6, Some(3)));
+        assert_eq!(g.drops[0].gun, Loaded { arm: 5, ammo: 11 });
+        // Work on the bomb comes first.
+        (g.bomb, g.attackers) = (Bomb::Planted { at: pos, left: FUSE }, 1);
+        g.step(&Input::default());
+        assert!(g.offer(0).is_none() && g.job(0).is_some());
+        g.begin_round();
+        assert!(g.drops.is_empty());
+        assert_eq!(g.units[0].held(), 6);
+    }
+
+    #[test]
+    fn bots_go_and_get_a_better_gun() {
+        let mut g = quiet(10);
+        g.units[0].pos = Vec3::new(0.0, 0.0, 31.0);
+        let bot = &mut g.units[TEAM];
+        bot.mind.think = 0;
+        let pos = g.grid.spots[g.grid.near(bot.pos + Vec3::new(5.0, 0.0, 2.0))];
+        g.drops.push(Drop { pos, gun: Loaded { arm: 2, ammo: 9 } });
+        for _ in 0..HZ * 5 {
+            g.step(&Input::default());
+        }
+        assert_eq!((g.units[TEAM].held(), g.drops.len()), (2, 0));
+    }
+
+    #[test]
     fn only_the_dead_lose_their_guns() {
         for dies in [true, false] {
             let mut g = quiet(7);
@@ -1368,15 +1511,27 @@ mod tests {
     fn matches_finish_and_rounds_end_in_every_way() {
         for (k, map) in MAPS.iter().enumerate() {
             let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
-            let (mut sites, mut upstairs, mut slashes, mut stabbed) = ([0; 2], 0, 0, 0);
+            let (mut sites, mut upstairs, mut slashes, mut stabbed, mut picked) = ([0; 2], 0, 0, 0, 0);
             for seed in 1..=12 {
                 let mut g = Raid::new(k, seed);
                 while g.stage != Stage::Done {
-                    let i = if g.units[0].alive() { Input { act: g.job(0).is_some(), ..g.think(0) } } else { Input::default() };
+                    let arms = g.units.iter().map(|u| u.guns).collect::<Vec<_>>();
+                    let i = match g.units[0].alive() {
+                        true => {
+                            let i = g.think(0);
+                            Input { act: i.act || g.job(0).is_some(), ..i }
+                        }
+                        false => Input::default(),
+                    };
                     if g.stage == Stage::Buy && g.left == BUY {
                         g.shop_for(0);
                     }
                     g.step(&i);
+                    assert!(g.drops.len() <= UNITS);
+                    if g.stage == Stage::Live {
+                        let swapped = |(u, old): (&Unit, &[Option<Loaded>; 2])| u.guns.map(|g| g.map(|g| g.arm)) != old.map(|g| g.map(|g| g.arm));
+                        picked += g.units.iter().zip(&arms).filter(|p| swapped(*p)).count();
+                    }
                     for u in g.units.iter().filter(|u| u.alive()) {
                         assert!(!g.solids.iter().any(|s| overlaps(u.pos, s)), "{}", u.pos);
                         upstairs += (map.deck == Some(u.pos.y)) as u32;
@@ -1404,7 +1559,7 @@ mod tests {
             }
             println!(
                 "{}: {rounds} rounds, {} s each, attackers win {by_attackers}; exploded/defused/time/all down {ends:?}; \
-                 planted at A/B {sites:?}; {slashes} slashes, {stabbed} kills with them; {} s on the upper floor per round",
+                 planted at A/B {sites:?}; {slashes} slashes, {stabbed} kills with them, {picked} guns picked up; {} s on the upper floor per round",
                 map.name, ticks / HZ / rounds, upstairs / HZ / rounds
             );
             assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");

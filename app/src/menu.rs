@@ -102,7 +102,7 @@ pub fn MenuView() -> impl IntoView {
             ("Left side", "drag to move"),
             ("Right side", "drag to aim"),
             ("Arrows button", "change weapons"),
-            ("Bomb button", "bomb mode only: hold to plant or defuse"),
+            ("Bomb button", "bomb mode only: hold to plant or defuse, tap to pick up a gun"),
             ("Rewind button", "time loop only: end the loop early"),
         ];
         let desk: &[_] = &[
@@ -111,7 +111,7 @@ pub fn MenuView() -> impl IntoView {
             ("Space", "jump"),
             ("R", "reload"),
             ("1 to 3, wheel, Q", "change weapons"),
-            ("E", "bomb mode only: hold to plant or defuse"),
+            ("E", "bomb mode only: hold to plant or defuse, press to pick up a gun"),
             ("1 to 9", "bomb mode only: buy before a round"),
             ("Q", "time loop only: rewind early"),
             ("Esc", "pause"),

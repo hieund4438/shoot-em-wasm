@@ -77,6 +77,7 @@ pub fn play(
         g.input.fire = buttons.pressed(MouseButton::Left);
         g.input.act = keys.pressed(KeyCode::KeyE);
         g.jump |= keys.just_pressed(KeyCode::Space);
+        g.act |= keys.just_pressed(KeyCode::KeyE);
         g.reload |= keys.just_pressed(KeyCode::KeyR);
         if keys.just_pressed(KeyCode::KeyQ) {
             g.swap = Some(Swap::Last);

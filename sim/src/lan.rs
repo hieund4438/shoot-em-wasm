@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     Event, Input,
-    raid::{Bomb, MAPS, Raid, Stage, To, UNITS, Unit, Why, renumber, team},
+    raid::{Bomb, Drop, MAPS, Raid, Stage, To, UNITS, Unit, Why, renumber, team},
 };
 
 /// Longest name, in characters.
@@ -68,6 +68,7 @@ pub struct Snapshot {
     pub score: [u32; 2],
     pub attackers: usize,
     pub bomb: Bomb,
+    pub drops: Vec<Drop>,
     pub last: Option<(usize, Why)>,
     pub events: Vec<Event>,
     /// Where the player has to look, when just placed somewhere.
@@ -108,6 +109,7 @@ impl Raid {
                 Bomb::Carried(i) => Bomb::Carried(renumber(me, i)),
                 other => other,
             },
+            drops: self.drops.clone(),
             last: self.last.map(|(winner, why)| (side(winner), why)),
             events: vec![],
             face: None,
@@ -131,6 +133,7 @@ impl Raid {
         }
         (self.tick, self.stage, self.left, self.round) = (s.tick, s.stage, s.left, s.round);
         (self.score, self.attackers, self.bomb, self.last) = (s.score, s.attackers, s.bomb, s.last);
+        self.drops = s.drops;
         self.events.extend(s.events.into_iter().map(|e| (To::All, e)));
     }
 }
@@ -227,6 +230,7 @@ mod tests {
                 assert_eq!(page.attacking(0), g.attacking(me));
                 assert_eq!(page.score[0], g.score[team(me)]);
                 assert_eq!(page.job(0), g.job(me));
+                assert_eq!(page.drops, g.drops);
                 for (_, e) in page.events.drain(..) {
                     match e {
                         Event::RoundOver { won } => assert_eq!(won, g.last.unwrap().0 == team(me)),

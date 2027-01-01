@@ -246,6 +246,9 @@ fn RaidPanel() -> impl IntoView {
         (true, true) => "Hold the bomb button to plant",
         (false, true) => "Hold the bomb button to defuse",
     }));
+    let hint = move || v.with(|v| v.offer).map(|gun| {
+        if app.touch.get() { format!("Tap the bomb button to pick up {gun}") } else { format!("Press E to pick up {gun}") }
+    });
     let done = move || format!("width:{:.0}%", v.with(|v| v.job.map_or(0.0, |j| j.1)) * 100.0);
     view! {
         <div id="rtop" class="rd">
@@ -258,6 +261,7 @@ fn RaidPanel() -> impl IntoView {
         </div>
         <div id="money" class="stat rd"><span class="num">"$" {move || v.with(|v| v.money)}</span></div>
         <div id="job" class="rd" class:off=move || v.with(|v| v.job.is_none())><span>{job}</span><div><i style=done></i></div></div>
+        <div id="offer" class="rd" class:off=move || v.with(|v| v.offer.is_none())>{hint}</div>
         <div id="shop" class="rd" class:off=move || shop.get().is_none()>
             <p>{task}</p>
             <div>{(0..SHOP.len()).map(item).collect_view()}</div>

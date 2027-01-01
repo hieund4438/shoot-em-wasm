@@ -70,7 +70,7 @@ canvas{display:block;outline:0}
 .team b{font-size:clamp(26px,6vmin,40px)}.team span{display:flex;gap:2px}
 .team i{width:8px;height:8px;background:currentColor}.team i.down{opacity:.22}
 #money{left:16px;bottom:80px}#money .num{font-size:26px}
-#job{position:absolute;left:50%;top:60%;transform:translateX(-50%);background:var(--ink);color:var(--sand);padding:6px 14px 9px;font-size:15px;text-align:center;white-space:nowrap}
+#job,#offer{position:absolute;left:50%;top:60%;transform:translateX(-50%);background:var(--ink);color:var(--sand);padding:6px 14px 9px;font-size:15px;text-align:center;white-space:nowrap}
 #job div{height:6px;margin-top:5px;background:#ffe9cf44}#job i{display:block;height:100%;background:var(--glow)}
 #shop{position:absolute;left:50%;top:57%;transform:translate(-50%,-50%);width:min(560px,94vw);background:#ffe9cff2;padding:12px;display:grid;gap:8px;pointer-events:auto;touch-action:manipulation}
 #shop p{font-weight:600;font-size:15px;max-width:none}

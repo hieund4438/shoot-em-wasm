@@ -1,9 +1,10 @@
-//! The bomb and the two sites of the bomb mode.
+//! The bomb, the two sites and the guns on the ground in the bomb mode.
 
 use bevy::{light::NotShadowCaster, prelude::*};
-use sim::raid::{self, Bomb, SITE};
+use sim::raid::{self, ARMS, Bomb, SITE, UNITS};
 
 use crate::{
+    guns,
     view::Kit,
     with,
 };
@@ -13,6 +14,10 @@ pub struct BombView;
 /// The bomb's light, which blinks once it is planted.
 #[derive(Component)]
 pub struct Lamp;
+
+/// A gun on the ground by number, with the model it shows now.
+#[derive(Component)]
+pub struct DropView(usize, Option<usize>);
 
 /// The names of the sites, as pixels.
 pub const LETTERS: [[&str; 5]; 2] = [[" # ", "# #", "###", "# #", "# #"], ["## ", "# #", "## ", "# #", "## "]];
@@ -43,6 +48,10 @@ pub fn paint_sites(cmd: &mut Commands, kit: &Kit, root: Entity, sites: &[Vec3; 2
 }
 
 pub fn setup(cmd: &mut Commands, kit: &Kit, root: Entity) {
+    // Everybody leaves at most one.
+    for i in 0..UNITS {
+        cmd.spawn((ChildOf(root), DropView(i, None), Transform::default(), Visibility::Hidden));
+    }
     cmd.spawn((ChildOf(root), BombView, Transform::default(), Visibility::Hidden)).with_children(|b| {
         let mut part = |m: &Handle<StandardMaterial>, at: [f32; 3], size: [f32; 3]| {
             b.spawn((
@@ -63,6 +72,32 @@ pub fn setup(cmd: &mut Commands, kit: &Kit, root: Entity) {
             NotShadowCaster,
             Transform::from_xyz(0.0, 0.26, 0.0),
         ));
+    });
+}
+
+pub fn drops(
+    mut cmd: Commands,
+    kit: Res<Kit>,
+    mut q: Query<(Entity, &mut DropView, &mut Transform, &mut Visibility)>,
+) {
+    with(|g| {
+        for (id, mut view, mut t, mut v) in &mut q {
+            let Some(d) = g.raid.drops.get(view.0) else {
+                v.set_if_neq(Visibility::Hidden);
+                continue;
+            };
+            v.set_if_neq(Visibility::Inherited);
+            let model = ARMS[d.gun.arm].model;
+            if view.1 != Some(model) {
+                view.1 = Some(model);
+                cmd.entity(id).despawn_related::<Children>();
+                guns::build(&mut cmd, &kit, id, model, true);
+            }
+            // On its side, turned some way that depends on the place.
+            *t = Transform::from_translation(d.pos + Vec3::Y * 0.06)
+                .with_rotation(Quat::from_euler(EulerRot::YXZ, (d.pos.x + d.pos.z) * 7.0, 0.0, std::f32::consts::FRAC_PI_2))
+                .with_scale(Vec3::splat(1.35));
+        }
     });
 }
 

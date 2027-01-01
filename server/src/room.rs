@@ -18,6 +18,8 @@ struct Person {
     place: Option<usize>,
     out: Sender<Vec<u8>>,
     input: Input,
+    /// Whether `act` was pressed since the last tick, even if it is up again.
+    acted: bool,
     /// Ticks since the last input.
     silent: u32,
     ready: bool,
@@ -35,12 +37,13 @@ impl Person {
         if self.silent > SILENCE {
             self.input = Input { yaw: self.input.yaw, pitch: self.input.pitch, ..Input::default() };
         }
-        let now = self.input;
+        let now = Input { act: std::mem::take(&mut self.acted) || self.input.act, ..self.input };
         (self.input.jump, self.input.reload, self.input.swap) = (false, false, None);
         now
     }
 
     fn set_input(&mut self, new: Input) {
+        self.acted |= new.act;
         let sound = |x: f32| if x.is_finite() { x } else { 0.0 };
         self.input = Input {
             mv: Vec2::new(sound(new.mv.x), sound(new.mv.y)).clamp_length_max(1.0),
@@ -78,6 +81,7 @@ impl Room {
             place: None,
             out,
             input: Input::default(),
+            acted: false,
             silent: 0,
             ready: false,
             stale: true,
@@ -246,7 +250,7 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::{Slot, Swap, lan::{Mirror, unpack}};
+    use sim::{Slot, Swap, lan::{Mirror, unpack}, raid::{Drop, Loaded}};
     use tokio::sync::mpsc::{Receiver, channel};
 
     /// A page without a screen.
@@ -376,6 +380,27 @@ mod tests {
         b.read();
         assert_eq!((a.lobby.map, b.lobby.map, a.raid.map, a.faced), (1, 1, 1, 1));
         assert!(a.raid.attacking(0) && a.raid.units[0].pos == room.raid.as_ref().unwrap().units[0].pos);
+    }
+
+    #[test]
+    fn a_short_press_picks_up_a_gun_and_everybody_sees_it() {
+        let (mut room, mut a, mut b) = two_players();
+        room.hear(1, ToServer::Ready);
+        room.hear(2, ToServer::Ready);
+        room.step();
+        room.step();
+        let raid = room.raid.as_mut().unwrap();
+        raid.drops.push(Drop { pos: raid.units[0].pos, gun: Loaded { arm: 5, ammo: 7 } });
+        room.step();
+        b.read();
+        assert_eq!(b.raid.drops.len(), 1);
+        room.hear(1, ToServer::Act(Input { act: true, ..Input::default() }));
+        room.hear(1, ToServer::Act(Input::default()));
+        room.step();
+        a.read();
+        b.read();
+        assert_eq!((a.raid.units[0].held(), a.raid.units[0].ammo()), (5, Some(7)));
+        assert_eq!((b.raid.units[TEAM].held(), b.raid.drops.len()), (5, 0));
     }
 
     #[test]

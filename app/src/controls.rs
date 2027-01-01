@@ -50,6 +50,8 @@ pub struct Controls {
     fire_button: bool,
     /// The on-screen button for planting and defusing.
     act_button: bool,
+    /// Set by a press of it or of the key, however short.
+    act: bool,
     stick: Option<Stick>,
     /// Last position of each finger that turns the view.
     drags: HashMap<i32, (f64, f64)>,
@@ -103,11 +105,12 @@ impl Controls {
             ..Input::default()
         };
         let (jump, reload) = (std::mem::take(&mut self.jump), std::mem::take(&mut self.reload));
-        let swap = self.swap.take();
+        let (act, swap) = (std::mem::take(&mut self.act), self.swap.take());
         game::with(|g| {
             g.input = input;
             g.jump |= jump;
             g.reload |= reload;
+            g.act |= act;
             g.swap = swap.or(g.swap);
         });
     }
@@ -151,6 +154,7 @@ pub fn listen(app: App) {
             c.wait = false;
             c.jump |= key == "Space";
             c.reload |= key == "KeyR";
+            c.act |= key == "KeyE";
             if key == "KeyQ" {
                 c.swap = Some(Swap::Last);
             }
@@ -327,7 +331,10 @@ pub fn TouchControls() -> impl IntoView {
                 view! { <path d="M8 21V9l4-6 4 6v12zM8 16h8"/> }.into_any())}
             {button("swap", "Change weapon", "arn rd", |app, on| if on { app.controls.update_value(|c| c.swap = Some(Swap::Next)) },
                 view! { <path d="M4 8h14l-4-4M20 16H6l4 4"/> }.into_any())}
-            {button("use", "Plant or defuse", "rd", |app, on| app.controls.update_value(|c| c.act_button = on),
+            {button("use", "Plant, defuse or pick up", "rd", |app, on| app.controls.update_value(|c| {
+                c.act_button = on;
+                c.act |= on;
+            }),
                 view! { <rect x="4" y="9" width="16" height="10" rx="1"/><path d="M9 9V6h6v3M8 14h3M15 13v2"/> }.into_any())}
             {button("skip", "Rewind now", "loop", |app, on| if on { end_loop(app) },
                 view! { <path d="M12 6l-8 6 8 6zM21 6l-8 6 8 6z"/> }.into_any())}

@@ -52,6 +52,7 @@ pub enum Part {
     Job,
     JobText,
     JobBar,
+    Offer,
     Shop,
     Task,
     ItemText(usize),
@@ -184,6 +185,12 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
                 j.spawn((Node { height: px(6), width: percent(100), ..default() }, BackgroundColor(SAND.with_alpha(0.25))))
                     .with_child((Part::JobBar, Node { height: percent(100), ..default() }, BackgroundColor(GLOW)));
             });
+        });
+
+        // a gun on the ground
+        hud.spawn(centred(percent(60), auto())).with_children(|c| {
+            let node = Node { padding: UiRect::axes(px(14), px(7)), ..default() };
+            c.spawn((text(Part::Offer, body(15.0), SAND), node, BackgroundColor(INK)));
         });
 
         // who took down whom
@@ -364,6 +371,7 @@ pub fn draw(
                 words = Some(format!("Hold E to {} the bomb", if plant { "plant" } else { "defuse" }));
             }
             Part::JobBar => new.width = percent((v.job.map_or(0.0, |j| j.1) * 100.0).round()),
+            Part::Offer => (shown, words) = (v.offer.is_some(), v.offer.map(|gun| format!("Press E to pick up {gun}"))),
             Part::Shop => shown = shopping,
             Part::Task => words = Some(v.task().into()),
             Part::ItemText(i) => {

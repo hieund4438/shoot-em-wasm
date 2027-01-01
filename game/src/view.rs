@@ -129,7 +129,7 @@ pub fn app(window: Window, low: bool) -> App {
             (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
             (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
             view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
-            view_raid::bomb.run_if(|| with(|g| g.mode == Mode::Raid)),
+            (view_raid::bomb, view_raid::drops).run_if(|| with(|g| g.mode == Mode::Raid)),
         )
             .chain(),
     );

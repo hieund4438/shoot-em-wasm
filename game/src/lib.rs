@@ -69,9 +69,10 @@ pub struct Shared {
     pub lens: Lens,
     pub input: Input,
     pub paused: bool,
-    /// Jump, reload and a change of weapons stay pressed until a tick has seen them.
+    /// Jump, reload, a tap on `act` and a change of weapons stay pressed until a tick has seen them.
     pub jump: bool,
     pub reload: bool,
+    pub act: bool,
     pub swap: Option<Swap>,
     /// What happened since the page last asked.
     pub heard: Vec<Heard>,
@@ -98,6 +99,7 @@ static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
         paused: true,
         jump: false,
         reload: false,
+        act: false,
         swap: None,
         heard: vec![],
         lan: None,
@@ -244,7 +246,13 @@ impl Shared {
     /// What the player does now, and what they asked for since the last time.
     pub fn take_input(&mut self) -> Input {
         use std::mem::take;
-        Input { jump: take(&mut self.jump), reload: take(&mut self.reload), swap: self.swap.take(), ..self.input }
+        Input {
+            jump: take(&mut self.jump),
+            reload: take(&mut self.reload),
+            act: take(&mut self.act) || self.input.act,
+            swap: self.swap.take(),
+            ..self.input
+        }
     }
 
     pub fn tick(&mut self) {
@@ -259,7 +267,7 @@ impl Shared {
         }
         if let Some(lan) = &mut self.lan {
             // The server applies the input, so keep the presses for the page to send.
-            (self.jump, self.reload, self.swap) = (input.jump, input.reload, input.swap);
+            (self.jump, self.reload, self.act, self.swap) = (input.jump, input.reload, input.act, input.swap);
             if let Some(yaw) = lan.mirror.tick(&mut self.raid) {
                 (self.input.yaw, self.input.pitch) = (yaw, 0.0);
             }
