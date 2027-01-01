@@ -63,8 +63,8 @@ pub const GUNS: [Gun; 13] = [
 ];
 
 pub const NAMES: [&str; FIGHTERS] = [
-    "Bạn", "Tèo Lì Đòn", "Bà Tám", "Gà Con", "Cú Đêm", "Sắt Vụn", "Trùm Xóm", "Bún Chả", "Mèo Mun",
-    "Khoai Lang", "Ông Kẹ", "Cá Khô",
+    "You", "Tough Ted", "Granny", "Chicken", "Night Owl", "Scrap", "Big Boss", "Noodles", "Black Cat",
+    "Spud", "Boogeyman", "Dry Fish",
 ];
 
 pub fn gun_at(level: u32) -> usize {

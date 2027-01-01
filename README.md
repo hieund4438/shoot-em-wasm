@@ -1,6 +1,6 @@
 # Shoot 'em WASM
 
-A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). No server needed. The in-game text is in Vietnamese.
+A first-person shooter that runs in the browser, written in Rust with [Bevy](https://bevyengine.org) 0.20 and compiled to WebAssembly (WebGL2). No server needed.
 
 ## Game modes
 

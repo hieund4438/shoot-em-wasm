@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Shoot 'em WASM</title>
-<meta name="claude:search" content="Game bắn súng góc nhìn thứ nhất (FPS) chơi ngay trên trình duyệt, viết bằng Rust và Bevy, chạy WebAssembly. Chế độ chính là đấu trường kiểu game .io: 12 đấu thủ gồm người chơi và bot đánh lẫn nhau, nhặt EXP, lên 25 cấp để tăng máu và đổi súng từ súng lục tới minigun. Chế độ phụ là vòng lặp 20 giây, nơi bản ghi của chính người chơi chiến đấu cùng. Sa mạc màu đất nung, chơi bằng chuột và phím, cảm ứng hoặc nghiêng máy. Arena shooter, gun game, time loop.">
+<meta name="claude:search" content="A first-person shooter (FPS) played right in the browser, written in Rust with Bevy and running on WebAssembly. The main mode is an .io-style arena: 12 fighters, the player and bots, fight each other, collect EXP and climb 25 levels for more health and better guns, from a pistol to a minigun. The second mode is a 20-second time loop where recordings of the player's own runs fight alongside them. Terracotta desert setting; plays with mouse and keyboard, touch, or tilt aiming. Arena shooter, gun game, time loop.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600&family=Big+Shoulders+Display:wght@700;900&display=swap">
 <style>
@@ -117,7 +117,7 @@ input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
   <canvas id="map" width="300" height="300"></canvas>
   <div id="tags" class="arn"></div>
   <div id="top" class="arn">
-    <div id="lv" class="num">Cấp 1</div>
+    <div id="lv" class="num">Level 1</div>
     <div id="xp"><i></i></div>
     <div class="info"><span id="gname"></span><span id="rank"></span><span id="frags"></span></div>
   </div>
@@ -132,33 +132,33 @@ input[type=range]{width:180px;height:44px;accent-color:var(--teal)}
   <svg id="mark" viewBox="0 0 40 40"><path d="M5 5l9 9M35 5l-9 9M5 35l9-9M35 35l-9-9"/></svg>
   <div id="hurtdir"></div>
   <div id="say" aria-live="polite"><b></b><span></span></div>
-  <div id="hp" class="stat"><span class="num">100</span><span id="hpof">máu</span></div>
-  <div id="gun" class="stat"><span class="num">18</span><span id="ammo">đạn</span></div>
-  <button id="fullBtn" aria-label="Toàn màn hình"><svg viewBox="0 0 24 24"><path class="out" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="in" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
-  <button id="menuBtn" style="pointer-events:auto" aria-label="Tạm dừng"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+  <div id="hp" class="stat"><span class="num">100</span><span id="hpof">health</span></div>
+  <div id="gun" class="stat"><span class="num">18</span><span id="ammo">rounds</span></div>
+  <button id="fullBtn" aria-label="Fullscreen"><svg viewBox="0 0 24 24"><path class="out" d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><path class="in" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg></button>
+  <button id="menuBtn" style="pointer-events:auto" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
 </div>
 
 <div id="touch" class="off">
   <div id="stick"><i></i></div>
-  <button id="fire" aria-label="Bắn"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
-  <button id="jump" aria-label="Nhảy"><svg viewBox="0 0 24 24"><path d="M5 14l7-8 7 8M12 6v14"/></svg></button>
-  <button id="load" aria-label="Nạp đạn"><svg viewBox="0 0 24 24"><path d="M8 21V9l4-6 4 6v12zM8 16h8"/></svg></button>
-  <button id="skip" class="loop" aria-label="Tua lại ngay"><svg viewBox="0 0 24 24"><path d="M12 6l-8 6 8 6zM21 6l-8 6 8 6z"/></svg></button>
+  <button id="fire" aria-label="Fire"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
+  <button id="jump" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M5 14l7-8 7 8M12 6v14"/></svg></button>
+  <button id="load" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M8 21V9l4-6 4 6v12zM8 16h8"/></svg></button>
+  <button id="skip" class="loop" aria-label="Rewind now"><svg viewBox="0 0 24 24"><path d="M12 6l-8 6 8 6zM21 6l-8 6 8 6z"/></svg></button>
 </div>
 
 <div id="menu"><div id="card">
   <h1 id="title">Shoot 'em WASM</h1>
-  <p id="lead">Đấu trường 12 người, ai cũng là địch. Hạ đối thủ và nhặt EXP để lên 25 cấp, từ khẩu Glock tới minigun.</p>
+  <p id="lead">Twelve fighters, and everyone is an enemy. Take them down and collect EXP to climb 25 levels, from a Glock to a minigun.</p>
   <div id="bar"><i></i></div>
-  <button class="go" id="go" disabled>Đang tải…</button>
+  <button class="go" id="go" disabled>Loading…</button>
   <div class="row"><button id="fresh" class="off"></button></div>
   <dl id="keys"></dl>
-  <label>Độ nhạy <input type="range" id="sens" min="0.3" max="2.5" step="0.1"></label>
-  <label id="tiltRow" class="off">Độ nhạy nghiêng <input type="range" id="tiltSens" min="0.4" max="4" step="0.1"></label>
-  <div class="row"><button id="snd">Âm thanh</button><button id="auto">Tự bắn khi ngắm trúng</button><button id="full">Toàn màn hình</button><button id="tilt">Nghiêng máy để ngắm</button><claude-share></claude-share></div>
+  <label>Sensitivity <input type="range" id="sens" min="0.3" max="2.5" step="0.1"></label>
+  <label id="tiltRow" class="off">Tilt sensitivity <input type="range" id="tiltSens" min="0.4" max="4" step="0.1"></label>
+  <div class="row"><button id="snd">Sound</button><button id="auto">Auto-fire on target</button><button id="full">Fullscreen</button><button id="tilt">Tilt to aim</button><claude-share></claude-share></div>
   <p id="note" class="off" role="status"></p>
-  <div id="modes"><h2>Chế độ vòng lặp 20 giây</h2>
-  <p>Hết 20 giây, thời gian tua lại và bản ghi của chính bạn chiến đấu cùng bạn.</p>
+  <div id="modes"><h2>20-second time loop</h2>
+  <p>When the 20 seconds run out, time rewinds and recordings of your own runs fight alongside you.</p>
   <div class="row" id="waves"></div></div>
 </div></div>
 
@@ -284,14 +284,14 @@ async function toggleFull() {
   if (isFull()) { full = false; leaveFull(); }
   else {
     full = await enterFull();
-    if (!full) tell('Chỗ này không cho phép toàn màn hình. Hãy mở link bằng Chrome hoặc trình duyệt khác trên điện thoại.');
+    if (!full) tell('Fullscreen is not allowed here. Open the link in Chrome or another browser on your phone.');
   }
   store.set('full', full);
   drawPrefs();
 }
 for (const e of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(e, () => {
   document.body.classList.toggle('full', isFull());
-  $('fullBtn').setAttribute('aria-label', isFull() ? 'Thoát toàn màn hình' : 'Toàn màn hình');
+  $('fullBtn').setAttribute('aria-label', isFull() ? 'Exit fullscreen' : 'Fullscreen');
   drawPrefs();
 });
 
@@ -361,7 +361,7 @@ async function startTilt() {
   tilt = false;
   store.set('tilt', false);
   drawPrefs();
-  tell('Không nhận được cảm biến nghiêng. App Claude không cho trang dùng cảm biến, nên hãy mở link bằng Chrome trên điện thoại và cho phép khi được hỏi.');
+  tell('No tilt sensor data. The Claude app does not let pages use motion sensors, so open the link in Chrome on your phone and allow access when asked.');
 }
 function toggleTilt() {
   tilt = !tilt;
@@ -472,12 +472,12 @@ function readArena() {
 const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
 function say(big, small = '') { text($('say').children[0], big); text($('say').children[1], small); }
 const tips = [
-  () => 'Hạ hết địch trước khi hết 20 giây.',
-  () => 'Bọ đỏ bám vào lõi sẽ hút thời gian. Cột đỏ báo chỗ địch sắp ra.',
-  () => 'Rất nhiều bọ. Để mỗi bản ghi giữ một phía.',
-  () => 'Lính khiên luôn quay về người gần nhất. Dùng bản ghi dụ nó rồi bắn vào lưng.',
-  () => 'Hai lính khiên. Địch ra muộn ở hai góc đối nhau.',
-  () => 'Đợt cuối: tất cả cùng lúc.',
+  () => 'Take down every enemy before the 20 seconds run out.',
+  () => 'Red crawlers latch on to the core and drain your time. Red columns show where enemies are about to appear.',
+  () => 'Lots of crawlers. Let each recording hold one side.',
+  () => 'Shield bearers always face whoever is closest. Use a recording as bait, then shoot them in the back.',
+  () => 'Two shield bearers. Late enemies appear in opposite corners.',
+  () => 'Final wave: everything at once.',
 ];
 function pulse(el, ms, peak = 1) {
   el.animate([{ opacity: peak }, { opacity: 0 }], { duration: ms, easing: 'ease-out' });
@@ -562,7 +562,7 @@ function onEvent(code, flag, pan, dist) {
       pulse(d, 900);
       break;
     }
-    case 6: tone(90, 700, .5, .3, 'sawtooth', pan); flash('Bọ đang hút thời gian!'); break;
+    case 6: tone(90, 700, .5, .3, 'sawtooth', pan); flash('A crawler is draining your time!'); break;
     case 7: setTimeout(() => noise(3500, .05, .25, 0, 'highpass'), 120); setTimeout(() => noise(2500, .07, .35, 0, 'highpass'), 780); break;
     case 8: tone(180, 320, .1, .07, 'sine'); break;
     case 9:
@@ -582,8 +582,8 @@ function onEvent(code, flag, pan, dist) {
     case 20: {
       [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, f, .22, .2, 'triangle'), i * 70));
       const gun = Math.floor((flag - 1) / 2), fresh = flag % 2 === 1;
-      banner(`Cấp ${flag}`, flag === 25 ? `${guns[gun]}. Bạn đã lên cấp cao nhất!`
-        : fresh ? `Súng mới: ${guns[gun]}` : `+8 máu. Cấp ${flag + 1} đổi sang ${guns[gun + 1]}`);
+      banner(`Level ${flag}`, flag === 25 ? `${guns[gun]}. You reached the top level!`
+        : fresh ? `New gun: ${guns[gun]}` : `+8 health. ${guns[gun + 1]} at level ${flag + 1}`);
       navigator.vibrate?.(40);
       saveArena();
       break;
@@ -592,8 +592,8 @@ function onEvent(code, flag, pan, dist) {
     case 22: yaw = st.yaw; pitch = 0; bannerEnd = 0; pulse($('flash'), 400, .6); tone(440, 880, .18, .16, 'triangle'); break;
     case 23: {
       const victim = pan;
-      if (flag === 0) feed(`Hạ ${names[victim]}: +${dist} EXP`, true);
-      else if (victim !== 0) feed(`${names[flag]} hạ ${names[victim]}`);
+      if (flag === 0) feed(`${names[victim]} down: +${dist} EXP`, true);
+      else if (victim !== 0) feed(`${names[flag]} took down ${names[victim]}`);
       break;
     }
     case 24: tone(900, 1500, .07, .1, 'triangle'); break;
@@ -637,16 +637,16 @@ function drawTags() {
 }
 let lastBoard = '';
 function drawArena() {
-  text($('lv'), `Cấp ${st.level}`);
+  text($('lv'), `Level ${st.level}`);
   $('xp').firstElementChild.style.width = (st.level === 25 ? 100 : st.xp / st.need * 100) + '%';
   text($('gname'), guns[st.gun]);
-  text($('rank'), `Hạng ${st.rank}`);
-  text($('frags'), `Hạ ${st.kills}`);
+  text($('rank'), `Rank ${st.rank}`);
+  text($('frags'), `Kills ${st.kills}`);
   text($('hp').firstElementChild, String(Math.ceil(st.hp)));
-  text($('hpof'), `/${st.maxHp} máu`);
+  text($('hpof'), `/${st.maxHp} health`);
   $('hp').classList.toggle('low', st.hp / st.maxHp <= .3);
   text($('gun').firstElementChild, st.reload ? '–' : String(st.ammo));
-  text($('ammo'), st.reload ? 'nạp đạn' : 'đạn');
+  text($('ammo'), st.reload ? 'reloading' : 'rounds');
   $('cross').classList.toggle('aim', st.aim);
   const order = [...st.all].sort((a, b) => b.score - a.score || a.i - b.i);
   const rows = order.slice(0, 5);
@@ -662,7 +662,7 @@ function drawArena() {
       return li;
     }));
   }
-  if (st.dead > 0) say(`Bị ${names[st.killer]} hạ`, `${guns[Math.floor((st.all[st.killer].level - 1) / 2)]}. Hồi sinh sau ${Math.ceil(st.dead)} giây`);
+  if (st.dead > 0) say(`${names[st.killer]} got you`, `${guns[Math.floor((st.all[st.killer].level - 1) / 2)]}. Back in ${Math.ceil(st.dead)} s`);
   else if (performance.now() < bannerEnd) say(big, small);
   else say('');
   drawTags();
@@ -697,21 +697,21 @@ function drawHud() {
   $('time').classList.toggle('late', late);
   $('secs').classList.toggle('late', late);
   secs.forEach((e, i) => e.classList.toggle('on', i < Math.ceil(left)));
-  text($('wave'), `Đợt ${st.wave + 1}/${st.waves}`);
-  text($('loop'), `Vòng ${Math.min(st.ghosts + 1, st.maxLoops)}/${st.maxLoops}`);
-  text($('left'), `Địch ${st.alive}`);
+  text($('wave'), `Wave ${st.wave + 1}/${st.waves}`);
+  text($('loop'), `Loop ${Math.min(st.ghosts + 1, st.maxLoops)}/${st.maxLoops}`);
+  text($('left'), `Enemies ${st.alive}`);
   text($('hp').firstElementChild, String(Math.round(st.hp)));
-  text($('hpof'), 'máu');
+  text($('hpof'), 'health');
   $('hp').classList.toggle('low', st.hp <= 30);
   text($('gun').firstElementChild, st.reload ? '–' : String(st.ammo));
-  text($('ammo'), st.reload ? 'nạp đạn' : 'đạn');
+  text($('ammo'), st.reload ? 'reloading' : 'rounds');
   $('cross').classList.toggle('aim', st.aim);
   if (st.phase === READY) {
     const last = st.ghosts === st.maxLoops - 1;
-    say(st.ghosts ? (last ? 'Vòng cuối' : `Vòng ${st.ghosts + 1}`) : `Đợt ${st.wave + 1}`,
-      st.ghosts ? `${st.ghosts} bản ghi chiến đấu cùng bạn. Di chuyển để bắt đầu.` : tips[st.wave]() + ' Di chuyển để bắt đầu.');
-  } else if (st.phase === REWIND) say(st.death ? 'Bạn đã gục' : 'Tua lại', 'Bản ghi vừa rồi sẽ chiến đấu cùng bạn');
-  else if (st.phase === 3) say(`Xong đợt ${st.wave + 1}`);
+    say(st.ghosts ? (last ? 'Last loop' : `Loop ${st.ghosts + 1}`) : `Wave ${st.wave + 1}`,
+      st.ghosts ? `${st.ghosts} recording${st.ghosts > 1 ? 's fight' : ' fights'} alongside you. Move to start.` : tips[st.wave]() + ' Move to start.');
+  } else if (st.phase === REWIND) say(st.death ? 'You are down' : 'Rewinding', 'That recording will fight alongside you');
+  else if (st.phase === 3) say(`Wave ${st.wave + 1} cleared`);
   else if (st.phase === PLAYING && performance.now() < noticeEnd) say('', notice);
   else say('');
   drawMap();
@@ -724,16 +724,16 @@ function showMenu(kind) {
   document.exitPointerLock?.();
   held.clear(); mouseFire = fireBtn = false;
   const T = {
-    pause: ['Tạm dừng', 'Đồng hồ đang đứng yên.', 'Chơi tiếp'],
-    fail: ['Hết vòng', `Đợt ${st?.wave + 1} vẫn còn địch sau ${st?.maxLoops} vòng. Thử chia việc: mỗi bản ghi lo một góc.`, 'Chơi lại đợt này'],
-    won: ['Thoát vòng lặp', '', 'Chơi lại từ đầu'],
+    pause: ['Paused', 'The clock is stopped.', 'Resume'],
+    fail: ['Out of loops', `Wave ${st?.wave + 1} still has enemies after ${st?.maxLoops} loops. Split the work: let each recording take one corner.`, 'Retry this wave'],
+    won: ['Out of the time loop', '', 'Play again from wave 1'],
   }[kind];
   if (kind === 'won') {
     const full = startedAt === 0;
     if (full && (best === null || st.used < best)) { best = st.used; store.set('best', best); }
-    T[1] = `Bạn đã hạ cả đợt cuối, dùng ${st.used} vòng.` + (best !== null ? ` Kỷ lục từ đợt 1 đến 6: ${best} vòng.` : '');
+    T[1] = `You cleared the final wave in ${st.used} loops.` + (best !== null ? ` Best run from wave 1 to 6: ${best} loops.` : '');
   }
-  if (mode === 'arena') { saveArena(); T[1] = `Bạn đang ở cấp ${st.level}, đã hạ ${st.kills} đối thủ. Cấp và EXP được lưu trên máy này.`; }
+  if (mode === 'arena') { saveArena(); T[1] = `You are level ${st.level} with ${st.kills} kills. Your level and EXP are saved on this device.`; }
   text($('title'), T[0]); text($('lead'), T[1]); text($('go'), T[2]);
   $('go').onclick = () => {
     if (kind === 'fail') wasm.retry_wave();
@@ -787,11 +787,11 @@ function resume() {
   lock();
 }
 function drawWaves() {
-  $('fresh').textContent = mode === 'arena' ? 'Chơi lại từ cấp 1' : 'Sang đấu trường 25 cấp';
+  $('fresh').textContent = mode === 'arena' ? 'Restart from level 1' : 'Go to the 25-level arena';
   $('fresh').classList.toggle('off', !wasm || (mode === 'arena' && !(saved && (saved.level > 1 || saved.xp))));
   $('waves').replaceChildren(...Array.from({ length: 6 }, (_, i) => {
     const b = document.createElement('button');
-    b.textContent = `Đợt ${i + 1}`;
+    b.textContent = `Wave ${i + 1}`;
     b.disabled = i > unlocked || !wasm;
     b.setAttribute('aria-pressed', mode === 'loop' && i === st?.wave);
     b.onclick = () => { begin(i); resume(); };
@@ -808,8 +808,8 @@ function drawPrefs() {
   $('tiltSens').value = tiltSens;
   $('sens').value = sens;
   $('keys').innerHTML = (touch
-    ? [['Nửa trái', 'kéo để di chuyển'], ['Nửa phải', 'kéo để ngắm'], ['Nút tua', 'chỉ có ở vòng lặp: kết thúc vòng sớm']]
-    : [['WASD', 'di chuyển'], ['Chuột', 'ngắm và bắn'], ['Space', 'nhảy'], ['R', 'nạp đạn'], ['Q', 'chỉ ở vòng lặp: tua lại sớm'], ['Esc', 'tạm dừng']]
+    ? [['Left side', 'drag to move'], ['Right side', 'drag to aim'], ['Rewind button', 'time loop only: end the loop early']]
+    : [['WASD', 'move'], ['Mouse', 'aim and shoot'], ['Space', 'jump'], ['R', 'reload'], ['Q', 'time loop only: rewind early'], ['Esc', 'pause']]
   ).map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 }
 $('snd').onclick = () => { sound = !sound; store.set('sound', sound); audioOn(); drawPrefs(); };
@@ -868,11 +868,11 @@ drawWaves();
 applyRes();
 async function boot() {
   const probe = document.createElement('canvas').getContext('webgl2');
-  if (!probe) throw new Error('Trình duyệt này không có WebGL2.');
+  if (!probe) throw new Error('This browser does not have WebGL2.');
   probe.getExtension('WEBGL_lose_context')?.loseContext();
   const mod = await import('./game.js');
   const reply = await fetch('./game_bg.wasm');
-  if (!reply.ok) throw new Error('Không tải được game (' + reply.status + ').');
+  if (!reply.ok) throw new Error('Could not download the game (' + reply.status + ').');
   const size = WASM_SIZE, reader = reply.body.getReader(), parts = [];
   let got = 0;
   for (;;) {
@@ -881,9 +881,9 @@ async function boot() {
     parts.push(value);
     got += value.length;
     $('bar').firstElementChild.style.width = clamp(got / size * 100, 0, 100) + '%';
-    text($('go'), `Đang tải ${(got / 1e6).toFixed(1)} MB`);
+    text($('go'), `Loading ${(got / 1e6).toFixed(1)} MB`);
   }
-  text($('go'), 'Đang khởi động…');
+  text($('go'), 'Starting…');
   await mod.default({ module_or_path: await new Blob(parts).arrayBuffer() });
   wasm = mod;
   names = wasm.arena_names();
@@ -893,7 +893,7 @@ async function boot() {
   requestAnimationFrame(frame);
   $('bar').classList.add('off');
   $('go').disabled = false;
-  text($('go'), saved ? `Chơi tiếp ở cấp ${saved.level}` : 'Vào đấu trường');
+  text($('go'), saved ? `Continue at level ${saved.level}` : 'Enter the arena');
   $('go').onclick = resume;
   drawWaves();
   window.__ready = true;
@@ -901,7 +901,7 @@ async function boot() {
 boot().catch(e => {
   console.error(e);
   $('bar').classList.add('off');
-  text($('go'), 'Không chạy được');
+  text($('go'), 'Cannot run');
   text($('lead'), e.message || String(e));
 });
 </script>
