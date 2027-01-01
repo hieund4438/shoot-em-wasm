@@ -1,6 +1,8 @@
 //! Bomb mode: five against five over several rounds. Attackers plant a bomb at one of two sites and
 //! guard it until it goes off; defenders stop them or defuse it. Money buys guns between rounds.
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     Body, DT, EYE, Event, HZ, Input, Kind, Solid, Vec2, Vec3, dir,
     io::{Grid, Gun, HALF, PARTS, Rng, gun},
@@ -26,7 +28,7 @@ const SPEED: f32 = 6.2;
 const HEAD: f32 = 4.0;
 /// Share of the damage that gets through armor.
 const ARMOR: f32 = 0.75;
-/// Bots hurt the player less than each other: this is meant to be a relaxed game.
+/// Bots hurt people less than each other: this is meant to be a relaxed game.
 const MERCY: f32 = 0.8;
 const REACH: f32 = 1.8;
 const BLAST: f32 = 16.0;
@@ -94,7 +96,7 @@ impl Item {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Stage {
     /// Nobody can move yet and the shop is open.
     Buy,
@@ -105,7 +107,7 @@ pub enum Stage {
     Done,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Bomb {
     Carried(usize),
     Dropped(Vec3),
@@ -115,7 +117,7 @@ pub enum Bomb {
 }
 
 /// How a round was decided.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Why {
     Exploded,
     Defused,
@@ -215,9 +217,10 @@ struct Mind {
     post: usize,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Unit {
     pub pos: Vec3,
+    #[serde(skip)]
     pub prev: Vec3,
     pub vel: Vec3,
     pub yaw: f32,
@@ -237,12 +240,17 @@ pub struct Unit {
     pub recoil: Vec2,
     /// Ticks spent on planting or defusing.
     pub work: u32,
+    /// Who took it down in this round.
+    pub killer: Option<usize>,
     /// Shots in the current spray.
     spray: f32,
     grounded: bool,
     cool: u32,
+    #[serde(skip)]
     last_hurt: u32,
+    #[serde(skip)]
     hurt_by: Option<usize>,
+    #[serde(skip)]
     mind: Mind,
 }
 
@@ -277,12 +285,24 @@ impl Unit {
     }
 }
 
-/// The player is unit 0, on team 0.
+/// Whom an event is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum To {
+    All,
+    /// Everybody, but it looks and sounds different to the one who did it.
+    By(usize),
+    Only(usize),
+}
+
+/// Without a network the player is unit 0, on team 0, and everyone else is a bot.
 pub struct Raid {
     pub tick: u32,
+    /// Units steered by a person instead of a bot.
+    pub humans: [bool; UNITS],
     pub units: Vec<Unit>,
     pub solids: Vec<Solid>,
-    pub events: Vec<Event>,
+    /// Numbered and coloured for unit 0; see [`Raid::events_for`].
+    pub events: Vec<(To, Event)>,
     pub stage: Stage,
     /// Ticks until the stage ends.
     pub left: u32,
@@ -293,8 +313,6 @@ pub struct Raid {
     pub bomb: Bomb,
     /// How the last round ended, and who won it.
     pub last: Option<(usize, Why)>,
-    /// Who last killed the player.
-    pub killer: usize,
     losses: [u32; 2],
     site: usize,
     /// Site the defenders know to be under attack.
@@ -307,11 +325,26 @@ pub fn team(i: usize) -> usize {
     i / TEAM
 }
 
+/// The number that unit `i` goes by for unit `me`, who is always 0 in its own eyes, on team 0.
+pub fn renumber(me: usize, i: usize) -> usize {
+    let mine = me % TEAM;
+    match (i + team(me) * TEAM) % UNITS {
+        i if i == mine => 0,
+        0 => mine,
+        i => i,
+    }
+}
+
 impl Raid {
     pub fn new(seed: u32) -> Self {
+        Self::with_humans(seed, std::array::from_fn(|i| i == 0))
+    }
+
+    pub fn with_humans(seed: u32, humans: [bool; UNITS]) -> Self {
         let solids = solids();
         let mut g = Raid {
             tick: 0,
+            humans,
             units: vec![Unit::default(); UNITS],
             grid: Grid::new(&solids),
             solids,
@@ -323,7 +356,6 @@ impl Raid {
             attackers: 0,
             bomb: Bomb::Carried(0),
             last: None,
-            killer: 0,
             losses: [0; 2],
             site: 0,
             alarm: None,
@@ -375,7 +407,7 @@ impl Raid {
             u.vel = Vec3::ZERO;
             (u.yaw, u.pitch) = (if attacking { 0.0 } else { std::f32::consts::PI }, 0.0);
             (u.hp, u.recoil, u.work, u.spray, u.cool) = (100.0, Vec2::ZERO, 0, 0.0, 0);
-            (u.hurt_by, u.grounded) = (None, true);
+            (u.hurt_by, u.killer, u.grounded) = (None, None, true);
             u.take(u.arm);
             u.mind = Mind { skill, phase, ..Mind::default() };
         }
@@ -388,14 +420,14 @@ impl Raid {
                 self.units[i].mind.via = Some(ROUTES[self.site][way]);
                 self.units[i].mind.wait = wait;
             }
-            if i > 0 {
+            if !self.humans[i] {
                 self.shop_for(i);
             }
         }
         self.bomb = Bomb::Carried(self.attackers * TEAM + self.rng.below(TEAM));
         self.round += 1;
         (self.stage, self.left) = (Stage::Buy, BUY);
-        self.events.push(Event::RoundStart);
+        self.tell(To::All, Event::RoundStart);
     }
 
     /// Whether unit `i` may and can buy this now.
@@ -423,7 +455,7 @@ impl Raid {
         true
     }
 
-    /// The player is done shopping.
+    /// Everybody is done shopping.
     pub fn ready(&mut self) {
         if self.stage == Stage::Buy {
             self.left = 1;
@@ -469,12 +501,52 @@ impl Raid {
             self.pay(i, if team(i) == winner { 3000 } else { comfort });
         }
         (self.stage, self.left) = (Stage::Over, OVER);
-        self.events.push(Event::RoundOver { won: winner == 0 });
+        self.tell(To::All, Event::RoundOver { won: winner == 0 });
+    }
+
+    // ---- events ----
+
+    fn tell(&mut self, to: To, event: Event) {
+        self.events.push((to, event));
+    }
+
+    /// The events as unit `me` perceives them, in the numbering of [`renumber`].
+    pub fn events_for(&self, me: usize) -> Vec<Event> {
+        let seen = |(to, event): &(To, Event)| {
+            let mut event = event.clone();
+            match *to {
+                To::Only(i) if i != me => return None,
+                To::By(i) => {
+                    if let Event::Shot { ghost, .. } | Event::Hit { ghost, .. } | Event::Kill { ghost, .. } = &mut event {
+                        *ghost = i != me;
+                    }
+                }
+                _ => {}
+            }
+            match &mut event {
+                Event::RoundOver { won } => *won ^= team(me) == 1,
+                Event::Died { by } => *by = renumber(me, *by),
+                Event::Frag { killer, victim, .. } => {
+                    (*killer, *victim) = (renumber(me, *killer), renumber(me, *victim));
+                }
+                _ => {}
+            }
+            Some(event)
+        };
+        self.events.iter().filter_map(seen).collect()
     }
 
     // ---- one tick ----
 
+    /// One tick with a single player.
     pub fn step(&mut self, input: &Input) {
+        let mut inputs = [Input::default(); UNITS];
+        inputs[0] = *input;
+        self.step_all(&inputs);
+    }
+
+    /// One tick. Bots ignore their inputs.
+    pub fn step_all(&mut self, inputs: &[Input; UNITS]) {
         if self.stage == Stage::Done {
             return;
         }
@@ -484,7 +556,7 @@ impl Raid {
             if !self.units[i].alive() {
                 continue;
             }
-            let mut cmd = if i == 0 { *input } else { self.think(i) };
+            let mut cmd = if self.humans[i] { inputs[i] } else { self.think(i) };
             if self.stage == Stage::Buy {
                 cmd = Input { yaw: cmd.yaw, pitch: cmd.pitch, ..Input::default() };
             }
@@ -513,7 +585,7 @@ impl Raid {
             Stage::Live => self.end_round(1 - self.attackers, Why::TimeUp),
             Stage::Over if self.score.contains(&GOAL) => {
                 self.stage = Stage::Done;
-                self.events.push(Event::MatchOver);
+                self.tell(To::All, Event::MatchOver);
             }
             Stage::Over => self.begin_round(),
             Stage::Done => {}
@@ -536,11 +608,11 @@ impl Raid {
                 let left = left - 1;
                 self.bomb = Bomb::Planted { at, left };
                 if left.is_multiple_of(beep_gap(left)) {
-                    self.events.push(Event::Beep { at });
+                    self.tell(To::All, Event::Beep { at });
                 }
                 if left == 0 {
                     self.bomb = Bomb::Exploded(at);
-                    self.events.push(Event::Exploded { at });
+                    self.tell(To::All, Event::Exploded { at });
                     self.end_round(self.attackers, Why::Exploded);
                     for i in 0..UNITS {
                         let hurt = 160.0 * (1.0 - self.units[i].pos.distance(at) / BLAST);
@@ -616,13 +688,11 @@ impl Raid {
             u.ammo -= 1;
             fire = true;
         }
-        if i == 0 {
-            if jumped {
-                self.events.push(Event::Jump);
-            }
-            if reloading {
-                self.events.push(Event::Reload);
-            }
+        if jumped {
+            self.events.push((To::Only(i), Event::Jump));
+        }
+        if reloading {
+            self.events.push((To::Only(i), Event::Reload));
         }
         if fire {
             let (yaw, pitch) = u.aim();
@@ -649,12 +719,12 @@ impl Raid {
                 self.bomb = Bomb::Planted { at, left: FUSE };
                 self.alarm = site_at(at);
                 self.pay(i, 300);
-                self.events.push(Event::Planted { at });
+                self.tell(To::All, Event::Planted { at });
             }
             Bomb::Planted { at, .. } => {
                 self.bomb = Bomb::Defused(at);
                 self.pay(i, 300);
-                self.events.push(Event::Defused { at });
+                self.tell(To::All, Event::Defused { at });
                 self.end_round(1 - self.attackers, Why::Defused);
             }
             _ => {}
@@ -693,12 +763,12 @@ impl Raid {
     fn shoot(&mut self, i: usize, o: Vec3, d: Vec3, gun: &Gun) {
         let (t, hit) = self.trace(i, o, d);
         let at = o + d * t.min(gun.range);
-        let ghost = i != 0;
-        self.events.push(Event::Shot { from: o, to: at, ghost });
+        self.tell(To::By(i), Event::Shot { from: o, to: at, ghost: false });
         let Some((j, part)) = hit.filter(|_| t <= gun.range && self.stage != Stage::Over) else { return };
         let tick = self.tick;
+        let mercy = if self.humans[j] && !self.humans[i] { MERCY } else { 1.0 };
         let u = &mut self.units[j];
-        let mut dmg = gun.dmg * part * if j == 0 { MERCY } else { 1.0 };
+        let mut dmg = gun.dmg * part * mercy;
         if u.armor > 0.0 {
             u.armor = (u.armor - dmg * 0.4).max(0.0);
             dmg *= ARMOR;
@@ -706,23 +776,19 @@ impl Raid {
         u.hp = (u.hp - dmg).max(0.0);
         (u.hit_at, u.last_hurt, u.hurt_by) = (tick, tick, Some(i));
         let down = !u.alive();
-        self.events.push(Event::Hit { at, ghost });
-        if j == 0 {
-            self.events.push(Event::Hurt { from: o });
-        }
+        self.tell(To::By(i), Event::Hit { at, ghost: false });
+        self.tell(To::Only(j), Event::Hurt { from: o });
         if down {
             let u = &mut self.units[j];
             u.deaths += 1;
             u.work = 0;
+            u.killer = Some(i);
             let body = u.pos + Vec3::Y;
             self.units[i].kills += 1;
             self.pay(i, KILL);
-            self.events.push(Event::Kill { at: body, kind: Kind::Drone, ghost });
-            self.events.push(Event::Frag { killer: i, victim: j, xp: KILL });
-            if j == 0 {
-                self.killer = i;
-                self.events.push(Event::Died { by: i });
-            }
+            self.tell(To::By(i), Event::Kill { at: body, kind: Kind::Drone, ghost: false });
+            self.tell(To::All, Event::Frag { killer: i, victim: j, xp: KILL });
+            self.tell(To::Only(j), Event::Died { by: i });
         }
     }
 
@@ -764,11 +830,11 @@ impl Raid {
         best.1
     }
 
-    /// The living bot on `i`'s team closest to `p`. The player is left to decide alone.
+    /// The living bot on `i`'s team closest to `p`. People are left to decide alone.
     fn is_closest(&self, i: usize, p: Vec3) -> bool {
         let start = team(i) * TEAM;
         (start..start + TEAM)
-            .filter(|&j| j != 0 && self.units[j].alive())
+            .filter(|&j| !self.humans[j] && self.units[j].alive())
             .min_by(|&a, &b| flat(self.units[a].pos, p).total_cmp(&flat(self.units[b].pos, p)))
             == Some(i)
     }
@@ -1026,7 +1092,7 @@ mod tests {
                 for u in g.units.iter().filter(|u| u.alive()) {
                     assert!(!g.solids.iter().any(|s| overlaps(u.pos, s)), "{}", u.pos);
                 }
-                if g.events.iter().any(|e| matches!(e, Event::RoundOver { .. })) {
+                if g.events.iter().any(|(_, e)| matches!(e, Event::RoundOver { .. })) {
                     let (winner, why) = g.last.unwrap();
                     ends[why as usize] += 1;
                     by_attackers += (winner == g.attackers) as u32;

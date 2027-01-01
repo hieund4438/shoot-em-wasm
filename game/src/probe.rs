@@ -154,3 +154,12 @@ pub fn raid_wipe(side: usize) {
         }
     });
 }
+
+/// Place and facing of everybody in the bomb mode as `[x, z, yaw]`, then the tick.
+#[wasm_bindgen]
+pub fn raid_places() -> Vec<f32> {
+    with(|g| {
+        let places = g.raid.units.iter().flat_map(|u| [u.pos.x, u.pos.z, u.yaw]);
+        places.chain([g.raid.tick as f32]).collect()
+    })
+}

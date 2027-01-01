@@ -66,6 +66,8 @@ pub struct RaidView {
     pub job: Option<(bool, f32)>,
     /// While the shop is open: what can be bought.
     pub shop: Option<[bool; SHOP.len()]>,
+    /// On a LAN server: how many people are done shopping, and how many there are.
+    pub ready: Option<(u32, u32)>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -167,7 +169,7 @@ impl Hud {
         });
     }
 
-    pub fn show_raid(&self, r: &Raid, tan_y: f32) {
+    pub fn show_raid(&self, r: &Raid, ready: Option<(u32, u32)>, tan_y: f32) {
         let u = &r.units[r.watched()];
         put(self.me, Me {
             hp: u.hp.ceil() as u32,
@@ -203,6 +205,7 @@ impl Hud {
             money: r.units[0].money,
             job: r.job(0).map(|all| (attacking, r.units[0].work as f32 / all as f32)),
             shop: (r.stage == Stage::Buy).then(|| SHOP.map(|item| r.can_buy(0, item))),
+            ready,
         });
     }
 }
@@ -227,7 +230,7 @@ pub fn HudView() -> impl IntoView {
         let health = move || format!("width:{:.0}%", tag.get().map_or(0.0, |t| t.health * 100.0));
         view! {
             <div class="tag" style=style>
-                <span>{io::NAMES[fighter]} {level}</span>
+                <span>{move || app.names.with(|n| n[fighter].clone())} {level}</span>
                 <u><i style=health></i></u>
             </div>
         }
@@ -310,11 +313,8 @@ fn RaidPanel() -> impl IntoView {
     };
     let item = move |i: usize| {
         let closed = move || !shop.get().is_some_and(|s| s[i]);
-        let buy = move |_| {
-            game::with(|g| g.raid.buy(0, SHOP[i]));
-        };
         view! {
-            <button disabled=closed on:click=buy><u>{i + 1}</u><span>{SHOP[i].name()}</span><b>"$" {SHOP[i].price()}</b></button>
+            <button disabled=closed on:click=move |_| game::buy(i)><u>{i + 1}</u><span>{SHOP[i].name()}</span><b>"$" {SHOP[i].price()}</b></button>
         }
     };
     let task = move || v.with(|v| if v.attacking {
@@ -343,8 +343,12 @@ fn RaidPanel() -> impl IntoView {
         <div id="shop" class="rd" class:off=move || shop.get().is_none()>
             <p>{task}</p>
             <div>{(0..SHOP.len()).map(item).collect_view()}</div>
-            <button id="ready" on:click=move |_| game::with(|g| g.raid.ready())>
-                "Start the round" {move || (!app.touch.get()).then_some(" (Enter)")}
+            <button id="ready" on:click=move |_| game::ready()>
+                {move || v.with(|v| match v.ready {
+                    Some((ready, all)) => format!("Ready: {ready} of {all}"),
+                    None => "Start the round".into(),
+                })}
+                {move || (!app.touch.get()).then_some(" (Enter)")}
             </button>
         </div>
     }

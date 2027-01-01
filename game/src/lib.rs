@@ -10,7 +10,12 @@ mod view_raid;
 
 use std::cell::RefCell;
 
-use sim::{Event, Input, Phase, Sim, Vec3, io, io::Io, raid::{self, Raid}};
+use sim::{
+    Event, Input, Phase, Sim, Vec3, io,
+    io::Io,
+    lan::{Mirror, Snapshot, ToServer},
+    raid::{self, Raid, SHOP},
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
@@ -67,6 +72,16 @@ pub struct Shared {
     pub reload: bool,
     /// What happened since the page last asked.
     pub heard: Vec<Heard>,
+    /// Set while the match in `raid` runs on a LAN server.
+    pub lan: Option<Lan>,
+}
+
+/// The connection's end inside the game.
+#[derive(Default)]
+pub struct Lan {
+    pub mirror: Mirror,
+    /// For the page to send.
+    pub out: Vec<ToServer>,
 }
 
 thread_local! {
@@ -81,6 +96,7 @@ thread_local! {
         jump: false,
         reload: false,
         heard: vec![],
+        lan: None,
     });
 }
 
@@ -97,6 +113,7 @@ pub fn start(low: bool) {
 pub fn start_wave(wave: usize) {
     with(|g| {
         g.mode = Mode::Loop;
+        g.lan = None;
         g.sim = Sim::new(wave.min(Sim::wave_count() - 1));
         g.face_forward();
     });
@@ -106,6 +123,7 @@ pub fn start_wave(wave: usize) {
 pub fn start_arena(level: u32, xp: u32, seed: u32) {
     with(|g| {
         g.mode = Mode::Arena;
+        g.lan = None;
         g.io = Io::new(level, xp, seed);
         g.face_forward();
     });
@@ -114,8 +132,41 @@ pub fn start_arena(level: u32, xp: u32, seed: u32) {
 pub fn start_raid(seed: u32) {
     with(|g| {
         g.mode = Mode::Raid;
+        g.lan = None;
         g.raid = Raid::new(seed);
         g.face_forward();
+    });
+}
+
+/// Show the match that runs on a LAN server. True if that is new.
+pub fn show_lan(s: Snapshot) -> bool {
+    with(|g| {
+        let new = g.lan.is_none();
+        if new {
+            g.mode = Mode::Raid;
+            g.raid = Raid::new(0);
+            g.raid.events.clear();
+        }
+        g.lan.get_or_insert_default().mirror.push(s);
+        new
+    })
+}
+
+/// Buy an entry of the bomb mode's shop.
+pub fn buy(entry: usize) {
+    with(|g| match &mut g.lan {
+        Some(lan) => lan.out.push(ToServer::Buy(entry)),
+        None => {
+            g.raid.buy(0, SHOP[entry]);
+        }
+    });
+}
+
+/// Done shopping.
+pub fn ready() {
+    with(|g| match &mut g.lan {
+        Some(lan) => lan.out.push(ToServer::Ready),
+        None => g.raid.ready(),
     });
 }
 
@@ -170,6 +221,14 @@ impl Shared {
             self.io.step(&input);
             if was_dead && self.io.who[0].alive() {
                 self.face_forward();
+            }
+            return;
+        }
+        if let Some(lan) = &mut self.lan {
+            // The server applies the input, so keep the presses for the page to send.
+            (self.jump, self.reload) = (input.jump, input.reload);
+            if let Some(yaw) = lan.mirror.tick(&mut self.raid) {
+                (self.input.yaw, self.input.pitch) = (yaw, 0.0);
             }
             return;
         }

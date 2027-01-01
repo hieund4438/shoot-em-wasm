@@ -5,6 +5,7 @@ mod controls;
 mod fullscreen;
 mod hud;
 mod js;
+mod lan;
 mod menu;
 mod play;
 mod sound;
@@ -47,11 +48,12 @@ pub fn run() {
         let app = App::new();
         controls::listen(app);
         tilt::prepare();
-        app.begin_arena();
+        app.show_arena();
         // The engine looks for the canvas, so it starts once the page is in place.
         request_animation_frame(move || {
             game::start(app.touch.get_untracked());
             play::start(app);
+            lan::connect(app);
         });
         view! { <Page app=app/> }
     });

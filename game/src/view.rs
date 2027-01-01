@@ -421,7 +421,8 @@ fn tiles() -> Image {
 /// Runs the simulation and turns its events into tracers, sparks and page events.
 fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<Clock>) {
     let events = with(|g| {
-        if g.paused {
+        // A match on a LAN server goes on behind the menu.
+        if g.paused && g.lan.is_none() {
             clock.prev = g.sim.player.pos;
             clock.acc = 0.0;
             return vec![];
@@ -439,7 +440,11 @@ fn advance(mut cmd: Commands, time: Res<Time>, kit: Res<Kit>, mut clock: ResMut<
         let events = match g.mode {
             Mode::Loop => std::mem::take(&mut g.sim.events),
             Mode::Arena => std::mem::take(&mut g.io.events),
-            Mode::Raid => std::mem::take(&mut g.raid.events),
+            Mode::Raid => {
+                let events = g.raid.events_for(0);
+                g.raid.events.clear();
+                events
+            }
         };
         for e in &events {
             g.hear(e);
