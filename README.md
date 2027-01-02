@@ -121,7 +121,7 @@ On Linux the desktop app's tests need the ALSA development files too. Three of t
 
 GitHub Actions tests and builds every pull request and starts the desktop app on Windows, and the built downloads are attached to the run for a week. To publish a new version:
 
-1. Raise `version` in the `Cargo.toml` of all five crates, for example to `0.5.0`, and run `cargo check -p sim` so that `Cargo.lock` follows.
+1. Raise `version` in the `Cargo.toml` of all five crates, for example to `0.6.0`, and run `cargo check -p sim` so that `Cargo.lock` follows.
 2. Merge that into `main`.
 
 If `main` has a version without a tag yet, the [build workflow](.github/workflows/build.yml) tags it and publishes a release with `shoot-em-wasm.html` and `shoot-em-desktop.zip`. The notes are the text in [`.github/release-notes.md`](.github/release-notes.md), followed by the pull requests since the last version. They can be edited on GitHub afterwards.

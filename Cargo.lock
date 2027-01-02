@@ -240,7 +240,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "game",
  "js-sys",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "bevy",
  "cpal",
@@ -3054,7 +3054,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "bevy",
  "sim",
@@ -5514,7 +5514,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axum",
  "flate2",
@@ -5620,7 +5620,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "glam",
  "postcard",
