@@ -18,8 +18,8 @@ use sim::{
 
 use crate::{
     controls::full_screen,
-    session::{Screen, Session, bot},
-    settings::Settings,
+    session::{self, Screen, Session, bot},
+    settings::{Progress, Settings},
     sound::Synth,
     ui::{Fonts, INK, RED, SAND, TEAL},
 };
@@ -27,6 +27,10 @@ use crate::{
 /// What a button does.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub enum Do {
+    /// Go on in the arena.
+    Arena,
+    /// Into the arena from level 1.
+    Fresh,
     /// Play alone on this map.
     Solo(usize),
     Host,
@@ -68,6 +72,7 @@ struct Look {
     sens: u32,
     sound: bool,
     full: bool,
+    progress: Progress,
 }
 
 #[derive(Resource, Default)]
@@ -178,6 +183,7 @@ pub fn show(
         sens: settings.sens,
         sound: settings.sound,
         full: settings.fullscreen,
+        progress: settings.arena,
     };
     if shown.0.as_ref() == Some(&look) {
         return;
@@ -214,6 +220,17 @@ fn build(cmd: &mut Commands, m: &Maker, look: &Look, session: &Session, settings
                 m.row(p, |r| {
                     m.button(r, Do::Start, "Start the match", true, ready);
                     m.button(r, Do::Leave, if session.server.is_some() { "Stop hosting" } else { "Leave" }, false, true);
+                });
+            }
+            Screen::Paused if session::arena() => {
+                m.title(p, "Paused");
+                let (level, kills) = game::with(|g| (g.io.who[0].level, g.io.who[0].kills));
+                let text = format!("You are level {level} with {kills} kills. Your level and EXP are saved on this computer.");
+                m.text(p, text, 16.0, INK);
+                m.row(p, |r| {
+                    m.button(r, Do::Resume, "Resume", true, true);
+                    m.button(r, Do::Fresh, "Restart from level 1", false, look.progress != Progress::NONE);
+                    m.button(r, Do::Leave, "Leave the arena", false, true);
                 });
             }
             Screen::Paused => {
@@ -265,25 +282,31 @@ fn leave_label(session: &Session) -> &'static str {
 
 fn home(p: &mut Spawner, m: &Maker, look: &Look, settings: &Settings) {
     m.title(p, "Shoot 'em WASM");
-    let lead = "5v5 bomb mode. Buy guns before each round, then plant the bomb or stop it.";
-    m.text(p, lead, 16.0, INK);
-    m.text(p, "Play alone with bots:", 16.0, INK);
+    m.text(p, "Arena: everyone is an enemy. Take down eleven bots and climb 25 levels, from a Glock to a minigun.", 16.0, INK);
+    m.row(p, |r| {
+        let Progress { level, .. } = look.progress;
+        if look.progress == Progress::NONE {
+            m.button(r, Do::Arena, "Enter the arena", true, true);
+        } else {
+            m.button(r, Do::Arena, &format!("Continue at level {level}"), true, true);
+            m.button(r, Do::Fresh, "Restart from level 1", false, true);
+        }
+    });
+    m.text(p, "5v5 bomb mode: buy guns before each round, then plant the bomb or stop it.", 16.0, INK);
     m.row(p, |r| {
         for (k, map) in MAPS.iter().enumerate() {
             m.button(r, Do::Solo(k), &format!("Play on {}", map.name), true, true);
         }
     });
-    m.text(p, "Play over your local network, together with browsers:", 16.0, INK);
+    m.text(p, "Or play 5v5 over your local network, together with browsers:", 16.0, INK);
     m.row(p, |r| {
         m.label(r, "Your name");
         m.input(r, Field::Name, &settings.name, NAME, 230.0);
     });
     m.row(p, |r| {
-        m.button(r, Do::Host, "Host a match on this computer", false, true);
-    });
-    m.row(p, |r| {
-        m.label(r, "Or join");
-        m.input(r, Field::Address, &settings.address, 60, 230.0);
+        m.button(r, Do::Host, "Host a match", false, true);
+        m.label(r, "or join");
+        m.input(r, Field::Address, &settings.address, 60, 200.0);
         m.button(r, Do::Join, "Join", false, true);
     });
     if !look.problem.is_empty() {
@@ -352,6 +375,11 @@ pub fn activate(
 ) {
     let Ok(what) = buttons.get(on.entity) else { return };
     match *what {
+        Do::Arena => session.enter_arena(settings.arena),
+        Do::Fresh => {
+            settings.arena = Progress::NONE;
+            session.enter_arena(settings.arena);
+        }
         Do::Solo(map) => session.solo(map),
         Do::Host => session.host(),
         Do::Join => {

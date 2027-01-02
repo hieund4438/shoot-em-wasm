@@ -1,5 +1,5 @@
-//! The game as a desktop program, without a browser. It plays the bomb mode alone or over a local
-//! network, and can host the match itself, for other desktop players and for browsers alike.
+//! The game as a desktop program, without a browser. It plays the arena, and the bomb mode alone or
+//! over a local network. It can host the match itself, for other desktop players and for browsers alike.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod controls;
@@ -20,7 +20,7 @@ use bevy::{
     input_focus::tab_navigation::TabNavigationPlugin,
     prelude::*,
     ui::UiSystems,
-    window::{MonitorSelection, WindowMode, WindowResolution},
+    window::{ExitSystems, MonitorSelection, WindowMode, WindowResolution},
 };
 
 use session::Session;
@@ -104,6 +104,8 @@ fn main() {
                 // So that a new menu is visible at once.
                 .before(VisibilitySystems::VisibilityPropagate),
         )
+        // After the last window has closed, this is the last thing that runs.
+        .add_systems(Last, session::keep.after(ExitSystems))
         .add_observer(menu::activate)
         .run();
 }

@@ -5,6 +5,17 @@ use std::{env, fs, path::PathBuf};
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
+/// How far the player got in the arena.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Progress {
+    pub level: u32,
+    pub xp: u32,
+}
+
+impl Progress {
+    pub const NONE: Self = Self { level: 1, xp: 0 };
+}
+
 #[derive(Resource, Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -15,11 +26,19 @@ pub struct Settings {
     pub sens: u32,
     pub sound: bool,
     pub fullscreen: bool,
+    pub arena: Progress,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { name: String::new(), address: String::new(), sens: 100, sound: true, fullscreen: false }
+        Self {
+            name: String::new(),
+            address: String::new(),
+            sens: 100,
+            sound: true,
+            fullscreen: false,
+            arena: Progress::NONE,
+        }
     }
 }
 
@@ -56,3 +75,14 @@ impl Settings {
 
 /// Lowest and highest sensitivity.
 const SENS: (u32, u32) = (30, 250);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_files_of_older_versions() {
+        let s: Settings = serde_json::from_str(r#"{"sens":150}"#).unwrap();
+        assert_eq!(s, Settings { sens: 150, ..Settings::default() });
+    }
+}

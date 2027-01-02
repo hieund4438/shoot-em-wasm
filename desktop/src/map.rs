@@ -3,7 +3,7 @@
 use game::view_raid::LETTERS;
 use sim::{
     Solid, Vec3,
-    io::HALF,
+    io::{HALF, Io},
     raid::{self, Bomb, Patch, Raid, SITE},
 };
 
@@ -11,6 +11,8 @@ use sim::{
 pub const SIDE: usize = 240;
 /// Metres from the middle to the edge.
 const RANGE: f32 = 24.0;
+/// Metres per pixel.
+const METRE: f32 = RANGE * 2.0 / SIDE as f32;
 /// Pixels per metre of the plan, which is drawn once and then only turned.
 const FINE: f32 = 6.0;
 const PLAN: usize = (HALF * 2.0 * FINE) as usize;
@@ -40,7 +42,7 @@ pub struct Map {
 }
 
 impl Map {
-    fn draw_plan(&mut self, solids: &[Solid], deck: Option<f32>, sites: &[Vec3; 2]) {
+    fn draw_plan(&mut self, solids: &[Solid], deck: Option<f32>, sites: &[Vec3]) {
         let now = || solids.iter().map(|s| [s.min, s.max]);
         if !self.plan.is_empty() && now().eq(self.solids.iter().copied()) {
             return;
@@ -68,16 +70,12 @@ impl Map {
         }
     }
 
-    /// Paint what the player may know into an RGBA picture, looking along `yaw`.
-    pub fn paint(&mut self, r: &Raid, yaw: f32, out: &mut [u8]) {
-        self.draw_plan(&r.solids, r.map().deck, &r.map().sites);
-        let me = r.watched();
-        let centre = r.units[me].pos;
+    /// The plan as an RGBA picture around `centre`, looking along `yaw`.
+    fn lay<'a>(&self, centre: Vec3, yaw: f32, out: &'a mut [u8]) -> Picture<'a> {
         let (sin, cos) = yaw.sin_cos();
-        let metre = RANGE * 2.0 / SIDE as f32;
         for (i, pixel) in out.chunks_exact_mut(4).enumerate() {
-            let x = ((i % SIDE) as f32 + 0.5) * metre - RANGE;
-            let y = ((i / SIDE) as f32 + 0.5) * metre - RANGE;
+            let x = ((i % SIDE) as f32 + 0.5) * METRE - RANGE;
+            let y = ((i / SIDE) as f32 + 0.5) * METRE - RANGE;
             let (wx, wz) = (centre.x + x * cos + y * sin, centre.z - x * sin + y * cos);
             let inside = wx.abs() < HALF && wz.abs() < HALF;
             let c = if inside {
@@ -89,36 +87,41 @@ impl Map {
             pixel.copy_from_slice(&[c[0], c[1], c[2], 225]);
         }
 
-        // `size` in metres; `turn` counts like yaw.
-        let mut mark = |at: Vec3, turn: f32, shape: Shape, colour: Rgb, size: f32| {
-            let (dx, dz) = (at.x - centre.x, at.z - centre.z);
-            let (sx, sy) = (dx * cos - dz * sin, dx * sin + dz * cos);
-            let (ts, tc) = (yaw - turn).sin_cos();
-            let reach = size * 1.5;
-            let px = |v: f32| ((v + RANGE) / metre).clamp(0.0, SIDE as f32) as usize;
-            for py in px(sy - reach)..px(sy + reach) {
-                for qx in px(sx - reach)..px(sx + reach) {
-                    let x = (qx as f32 + 0.5) * metre - RANGE - sx;
-                    let y = (py as f32 + 0.5) * metre - RANGE - sy;
-                    let (x, y) = (x * tc + y * ts, -x * ts + y * tc);
-                    if shape.covers(x / size, y / size) {
-                        out[(py * SIDE + qx) * 4..][..4].copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
-                    }
-                }
-            }
-        };
+        Picture { centre, yaw, out }
+    }
+
+    /// Paint the arena: everybody in it, and the EXP lying around.
+    pub fn paint_arena(&mut self, io: &Io, yaw: f32, out: &mut [u8]) {
+        self.draw_plan(&io.solids, None, &[]);
+        let centre = io.who[0].pos;
+        let mut to = self.lay(centre, yaw, out);
+        for orb in &io.orbs {
+            to.mark(orb.pos, 0.0, Shape::Dot, TEAL, 0.6);
+        }
+        for f in io.who[1..].iter().filter(|f| f.alive()) {
+            to.mark(f.pos, 0.0, Shape::Dot, RED, 1.4);
+        }
+        to.mark(centre, yaw, Shape::Arrow, INK, 2.0);
+    }
+
+    /// Paint what the player may know in the bomb mode.
+    pub fn paint_raid(&mut self, r: &Raid, yaw: f32, out: &mut [u8]) {
+        self.draw_plan(&r.solids, r.map().deck, &r.map().sites);
+        let me = r.watched();
+        let centre = r.units[me].pos;
+        let mut to = self.lay(centre, yaw, out);
         for (k, site) in r.map().sites.into_iter().enumerate() {
             // Letters stay upright.
-            mark(site, yaw, Shape::Letter(k), RED, 2.6);
+            to.mark(site, yaw, Shape::Letter(k), RED, 2.6);
         }
         for (i, u) in r.units.iter().enumerate().filter(|(i, u)| u.alive() && *i != me) {
             if raid::team(i) == 0 {
-                mark(u.pos, u.yaw, Shape::Arrow, TEAL, 1.6);
+                to.mark(u.pos, u.yaw, Shape::Arrow, TEAL, 1.6);
             } else if r.spotted(0, i) {
-                mark(u.pos, 0.0, Shape::Dot, RED, 1.4);
+                to.mark(u.pos, 0.0, Shape::Dot, RED, 1.4);
             }
         }
-        mark(centre, yaw, Shape::Arrow, INK, 2.0);
+        to.mark(centre, yaw, Shape::Arrow, INK, 2.0);
         // Everybody hears a planted bomb; before that only its own team knows where it is.
         let bomb = match r.bomb {
             Bomb::Carried(i) if r.attacking(0) => Some(r.units[i].pos),
@@ -127,7 +130,36 @@ impl Map {
             _ => None,
         };
         if let Some(at) = bomb {
-            mark(at, 0.0, Shape::Dot, ORANGE, 1.0);
+            to.mark(at, 0.0, Shape::Dot, ORANGE, 1.0);
+        }
+    }
+}
+
+/// A map with things to be marked on it.
+struct Picture<'a> {
+    centre: Vec3,
+    yaw: f32,
+    out: &'a mut [u8],
+}
+
+impl Picture<'_> {
+    /// `size` in metres; `turn` counts like yaw.
+    fn mark(&mut self, at: Vec3, turn: f32, shape: Shape, colour: Rgb, size: f32) {
+        let (dx, dz) = (at.x - self.centre.x, at.z - self.centre.z);
+        let (sin, cos) = self.yaw.sin_cos();
+        let (sx, sy) = (dx * cos - dz * sin, dx * sin + dz * cos);
+        let (ts, tc) = (self.yaw - turn).sin_cos();
+        let reach = size * 1.5;
+        let px = |v: f32| ((v + RANGE) / METRE).clamp(0.0, SIDE as f32) as usize;
+        for py in px(sy - reach)..px(sy + reach) {
+            for qx in px(sx - reach)..px(sx + reach) {
+                let x = (qx as f32 + 0.5) * METRE - RANGE - sx;
+                let y = (py as f32 + 0.5) * METRE - RANGE - sy;
+                let (x, y) = (x * tc + y * ts, -x * ts + y * tc);
+                if shape.covers(x / size, y / size) {
+                    self.out[(py * SIDE + qx) * 4..][..4].copy_from_slice(&[colour[0], colour[1], colour[2], 255]);
+                }
+            }
         }
     }
 }
@@ -153,7 +185,7 @@ mod tests {
 
     fn colour(r: &Raid, yaw: f32, right: f32, down: f32) -> Rgb {
         let mut out = vec![0; SIDE * SIDE * 4];
-        Map::default().paint(r, yaw, &mut out);
+        Map::default().paint_raid(r, yaw, &mut out);
         let px = |v: f32| ((v + RANGE) / (RANGE * 2.0) * SIDE as f32) as usize;
         let at = (px(down) * SIDE + px(right)) * 4;
         [out[at], out[at + 1], out[at + 2]]
@@ -177,6 +209,18 @@ mod tests {
         // A teammate to the east is on the right.
         r.units[1].pos = Vec3::new(8.0, 0.0, 0.0);
         assert_eq!(colour(&r, 0.0, 8.0, 0.0), TEAL);
+    }
+
+    #[test]
+    fn shows_the_arena() {
+        let mut io = Io::new(1, 0, 1);
+        io.who[0].pos = Vec3::new(0.0, 2.0, 0.0);
+        io.who[1].pos = Vec3::new(8.0, 0.0, 0.0);
+        let mut out = vec![0; SIDE * SIDE * 4];
+        Map::default().paint_arena(&io, 0.0, &mut out);
+        let at = |right: f32| (SIDE / 2 * SIDE + ((right + RANGE) / METRE) as usize) * 4;
+        assert_eq!(out[at(0.0)..][..3], INK);
+        assert_eq!(out[at(8.0)..][..3], RED);
     }
 
     #[test]

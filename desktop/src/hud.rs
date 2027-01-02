@@ -5,9 +5,13 @@ use bevy::{
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
-use game::status::{Me, RaidView};
+use game::{
+    Mode,
+    status::{ArenaView, BOARD, Me, RaidView},
+};
 use sim::{
     Slot,
+    io::FIGHTERS,
     raid::{SHOP, TEAM},
 };
 
@@ -22,6 +26,15 @@ use crate::{
 #[derive(Component, Clone, Copy)]
 pub enum Part {
     Hud,
+    /// Only in the arena.
+    LevelBox,
+    Level,
+    Xp,
+    Rank,
+    Place(usize),
+    PlaceText(usize),
+    /// Only in the bomb mode.
+    ScoreBox,
     Score(usize),
     Pip(usize, usize),
     Clock,
@@ -48,6 +61,7 @@ pub enum Part {
     /// A weapon that is carried: its line and the words on it.
     Arm(usize),
     ArmName(usize),
+    MoneyBox,
     Money,
     Job,
     JobText,
@@ -99,7 +113,7 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
         hud.spawn((Part::Flash, whole(), BackgroundColor::default()));
         hud.spawn((ImageNode::new(picture), Node { left: px(10), top: px(10), width: px(160), height: px(160), ..absolute() }));
 
-        for i in 1..TEAM {
+        for i in 1..FIGHTERS {
             let tag = Node {
                 width: px(160),
                 margin: UiRect { left: px(-80), top: px(-30), ..default() },
@@ -126,7 +140,7 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
                 align_items: AlignItems::Center,
                 ..default()
             };
-            top.spawn((paper, BackgroundColor(PAPER))).with_children(|b| {
+            top.spawn((Part::ScoreBox, paper.clone(), BackgroundColor(PAPER))).with_children(|b| {
                 b.spawn(Node { column_gap: px(14), align_items: AlignItems::Center, ..default() }).with_children(|row| {
                     let team = |row: &mut ChildSpawnerCommands, side: usize| {
                         let column = Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..default() };
@@ -147,6 +161,21 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
                 });
                 b.spawn(text(Part::Info, body(14.0), INK));
             });
+            top.spawn((Part::LevelBox, Node { row_gap: px(3), ..paper }, BackgroundColor(PAPER))).with_children(|b| {
+                b.spawn(text(Part::Level, head(34.0), INK));
+                b.spawn((Node { width: px(220), height: px(8), ..default() }, BackgroundColor(INK.with_alpha(0.25))))
+                    .with_child((Part::Xp, Node { height: percent(100), ..default() }, BackgroundColor(TEAL)));
+                b.spawn(text(Part::Rank, body(14.0), INK));
+            });
+        });
+
+        // leaderboard
+        let list = Node { right: px(10), top: px(10), width: px(170), flex_direction: FlexDirection::Column, row_gap: px(2), ..absolute() };
+        hud.spawn(list).with_children(|c| {
+            for i in 0..BOARD {
+                let node = Node { padding: UiRect::axes(px(10), px(2)), ..default() };
+                c.spawn((Part::Place(i), node, BackgroundColor(PAPER))).with_child(text(Part::PlaceText(i), body(14.0), INK));
+            }
         });
 
         // large and small line
@@ -225,7 +254,7 @@ pub fn setup(mut cmd: Commands, fonts: Res<Fonts>, mut images: ResMut<Assets<Ima
                 c.spawn((Part::Arm(i), node, BackgroundColor(PAPER))).with_child(text(Part::ArmName(i), body(14.0), INK));
             }
         });
-        hud.spawn((stat(Node { left: px(16), bottom: px(82), ..absolute() }), BackgroundColor(PAPER)))
+        hud.spawn((Part::MoneyBox, stat(Node { left: px(16), bottom: px(82), ..absolute() }), BackgroundColor(PAPER)))
             .with_child(text(Part::Money, head(26.0), INK));
 
         // shop
@@ -283,10 +312,13 @@ pub fn draw(
     )>,
 ) {
     let playing = session.screen == Screen::Playing;
-    let (me, v, yaw) = game::with(|g| {
+    let (me, v, arena, yaw) = game::with(|g| {
         let r = &g.raid;
+        if g.mode == Mode::Arena {
+            return (Me::in_arena(&g.io, g.lens.tan_y), RaidView::default(), Some(ArenaView::new(&g.io)), g.input.yaw);
+        }
         let yaw = if r.watched() == 0 { g.input.yaw } else { r.units[r.watched()].yaw };
-        (Me::in_raid(r, g.lens.tan_y), RaidView::new(r, g.lan.as_ref().map(|l| l.mirror.ready)), yaw)
+        (Me::in_raid(r, g.lens.tan_y), RaidView::new(r, g.lan.as_ref().map(|l| l.mirror.ready)), None, yaw)
     });
     let tags = if playing { game::tags() } else { vec![] };
     let (big, small) = lines(&show, &session);
@@ -294,7 +326,10 @@ pub fn draw(
         let MapImage(handle, map) = &mut *picture;
         if let Some(pixels) = images.get_mut(&*handle).and_then(|mut i| i.data.take()) {
             let mut pixels = pixels;
-            game::with(|g| map.paint(&g.raid, yaw, &mut pixels));
+            game::with(|g| match g.mode {
+                Mode::Arena => map.paint_arena(&g.io, yaw, &mut pixels),
+                _ => map.paint_raid(&g.raid, yaw, &mut pixels),
+            });
             if let Some(mut i) = images.get_mut(&*handle) {
                 i.data = Some(pixels);
             }
@@ -310,6 +345,21 @@ pub fn draw(
         let (mut words, mut ink, mut fill, mut spin) = (None, None, None, None);
         match *part {
             Part::Hud => shown = playing,
+            Part::LevelBox => shown = arena.is_some(),
+            Part::Level => words = arena.as_ref().map(|a| format!("Level {}", a.level)),
+            Part::Xp => new.width = percent(arena.as_ref().map_or(0.0, |a| a.xp.round())),
+            Part::Rank => words = arena.as_ref().map(|a| format!("Rank {}    Kills {}", a.rank, a.kills)),
+            Part::Place(i) => {
+                let place = arena.as_ref().map(|a| a.board[i].0);
+                (shown, fill) = (place.is_some(), Some(if place == Some(0) { INK } else { PAPER }));
+            }
+            Part::PlaceText(i) => {
+                if let Some((who, level)) = arena.as_ref().map(|a| a.board[i]) {
+                    words = Some(format!("{level}  {}", session.names[who]));
+                    ink = Some(if who == 0 { SAND } else { INK });
+                }
+            }
+            Part::ScoreBox | Part::MoneyBox => shown = arena.is_none(),
             Part::Score(side) => words = Some(v.score[side].to_string()),
             Part::Pip(side, i) => {
                 let c = [BLUE, RED][side];
@@ -321,7 +371,11 @@ pub fn draw(
                 Some(t) => (new.left, new.top) = (percent(t.x * 100.0), percent(t.y * 100.0)),
                 None => shown = false,
             },
-            Part::TagName(i) => words = Some(session.names[i].clone()),
+            Part::TagName(i) => {
+                let level = tags.iter().find(|t| t.fighter == i).map_or(0, |t| t.level);
+                let name = &session.names[i];
+                words = Some(if level > 0 { format!("{name} · {level}") } else { name.clone() });
+            }
             Part::TagBar(i) => {
                 let health = tags.iter().find(|t| t.fighter == i).map_or(0.0, |t| t.health);
                 new.width = percent((health * 100.0).round());
@@ -350,7 +404,10 @@ pub fn draw(
             Part::HpBox => (shown, fill) = (!shopping, Some(if me.low { RED } else { PAPER })),
             Part::Hp => (words, ink) = (Some(me.hp.to_string()), Some(if me.low { Color::WHITE } else { INK })),
             Part::Armor => {
-                words = Some(format!("health   {} armor", me.armor));
+                words = Some(match me.max_hp {
+                    Some(max) => format!("/{max} health"),
+                    None => format!("health   {} armor", me.armor),
+                });
                 ink = Some(if me.low { Color::WHITE } else { INK });
             }
             Part::GunBox => shown = !shopping,
