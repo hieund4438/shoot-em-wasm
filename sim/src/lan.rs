@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
     Event, Input,
-    raid::{Bomb, Drop, MAPS, Raid, Stage, To, UNITS, Unit, Why, renumber, team},
+    raid::{Bomb, Drop, MAPS, Raid, Stage, To, UNITS, USUAL_ROUNDS, Unit, Why, renumber, team},
 };
 
 /// Longest name, in characters.
@@ -31,6 +31,8 @@ pub enum ToServer {
     Leave,
     /// Choose one of [`MAPS`](crate::raid::MAPS) for the next match.
     Map(usize),
+    /// Choose how many of [`ROUNDS`](crate::raid::ROUNDS) the next match has.
+    Rounds(u32),
     /// Begin a match.
     Start,
     Act(Input),
@@ -47,7 +49,7 @@ pub enum ToPage {
 }
 
 /// Who is in, in the server's numbering.
-#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Lobby {
     /// The person at each place, or `None` for a bot.
     pub places: [Option<String>; UNITS],
@@ -55,6 +57,13 @@ pub struct Lobby {
     pub playing: bool,
     /// Index in [`MAPS`](crate::raid::MAPS).
     pub map: usize,
+    pub rounds: u32,
+}
+
+impl Default for Lobby {
+    fn default() -> Self {
+        Self { places: Default::default(), you: None, playing: false, map: 0, rounds: USUAL_ROUNDS }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,6 +74,7 @@ pub struct Snapshot {
     pub stage: Stage,
     pub left: u32,
     pub round: u32,
+    pub rounds: u32,
     pub score: [u32; 2],
     pub attackers: usize,
     pub bomb: Bomb,
@@ -103,6 +113,7 @@ impl Raid {
             stage: self.stage,
             left: self.left,
             round: self.round,
+            rounds: self.rounds,
             score: [self.score[side(0)], self.score[side(1)]],
             attackers: side(self.attackers),
             bomb: match self.bomb {
@@ -131,7 +142,8 @@ impl Raid {
             new.prev = if jump { new.pos } else { old.pos };
             *old = new;
         }
-        (self.tick, self.stage, self.left, self.round) = (s.tick, s.stage, s.left, s.round);
+        (self.tick, self.stage, self.left) = (s.tick, s.stage, s.left);
+        (self.round, self.rounds) = (s.round, s.rounds);
         (self.score, self.attackers, self.bomb, self.last) = (s.score, s.attackers, s.bomb, s.last);
         self.drops = s.drops;
         self.events.extend(s.events.into_iter().map(|e| (To::All, e)));
@@ -213,6 +225,7 @@ mod tests {
     #[test]
     fn pages_show_the_match() {
         let mut g = Raid::with_humans(1, 5, [false; UNITS]);
+        g.rounds = 7;
         let places = [3, TEAM + 2];
         let mut pages = places.map(|_| (Raid::new(0, 1), Mirror::default()));
         let mut largest = 0;
@@ -228,6 +241,7 @@ mod tests {
                 assert_eq!(page.units[0].pos, g.units[me].pos);
                 assert_eq!(page.units[0].spread(), g.units[me].spread());
                 assert_eq!(page.attacking(0), g.attacking(me));
+                assert_eq!((page.round, page.rounds), (g.round, g.rounds));
                 assert_eq!(page.score[0], g.score[team(me)]);
                 assert_eq!(page.job(0), g.job(me));
                 assert_eq!(page.drops, g.drops);

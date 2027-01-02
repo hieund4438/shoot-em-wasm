@@ -1,7 +1,8 @@
 //! The menu shown before the game, when paused and at the end of a run.
 
+use game::status;
 use leptos::prelude::*;
-use sim::{MAX_LOOPS, Sim, raid::{GOAL, MAPS}};
+use sim::{MAX_LOOPS, Sim, raid::{MAPS, ROUNDS}};
 
 use crate::{
     lan::LanPanel,
@@ -24,8 +25,7 @@ pub fn MenuView() -> impl IntoView {
         Menu::Paused => "Paused",
         Menu::OutOfLoops => "Out of loops",
         Menu::Won(_) => "Out of the time loop",
-        Menu::MatchOver([us, them]) if us > them => "Match won",
-        Menu::MatchOver(_) => "Match lost",
+        Menu::MatchOver(score) => status::match_end(score),
     };
     let lead = move || match app.menu.get() {
         Menu::Start if app.lan.here => "5v5 bomb mode over your local network. Everybody who opens this page can join.".into(),
@@ -85,6 +85,10 @@ pub fn MenuView() -> impl IntoView {
             app.resume();
         };
         view! { <button disabled=locked aria-pressed=current on:click=play>"Wave " {i + 1}</button> }
+    };
+    let rounds = move |n| {
+        app.rounds.set(n);
+        store::set("rounds", n);
     };
     let slider = move |id: &'static str, key: &'static str, value: RwSignal<f64>, min: &'static str, max: &'static str| {
         view! {
@@ -157,14 +161,40 @@ pub fn MenuView() -> impl IntoView {
                 <p id="note" role="status" node_ref=note class:off=move || app.note.get().is_empty()>{move || app.note.get()}</p>
                 <div id="modes">
                     <h2>"5v5 bomb mode"</h2>
-                    <p>"You and four bots against five others. Buy guns before each round, then plant the bomb or stop it. First to " {GOAL} " rounds wins."</p>
+                    <p>"You and four bots against five others. Buy guns before each round, then plant the bomb or stop it."</p>
                     <ul>{MAPS.map(|m| view! { <li><b>{m.name}</b> ": " {m.about}</li> }).collect_view()}</ul>
+                    <RoundsRow id="rounds" now=app.rounds change=rounds/>
                     <div class="row">{(0..MAPS.len()).map(map_button).collect_view()}</div>
                     <h2>"20-second time loop"</h2>
                     <p>"When the 20 seconds run out, time rewinds and recordings of your own runs fight alongside you."</p>
                     <div class="row" id="waves">{(0..Sim::wave_count()).map(wave_button).collect_view()}</div>
                 </div>
             </div>
+        </div>
+    }
+}
+
+/// Chooses how many rounds a match has.
+#[component]
+pub fn RoundsRow(
+    id: &'static str,
+    #[prop(into)] now: Signal<u32>,
+    #[prop(into, default = false.into())] closed: Signal<bool>,
+    change: impl Fn(u32) + Copy + Send + 'static,
+) -> impl IntoView {
+    let step = move |name: &'static str, label: &'static str, by: i32| {
+        let new = move || now.get().saturating_add_signed(by);
+        view! {
+            <button id=format!("{id}{name}") aria-label=format!("{name} rounds") disabled=move || closed.get() || !ROUNDS.contains(&new())
+                on:click=move |_| change(new())>{label}</button>
+        }
+    };
+    view! {
+        <div class="row" id=id>
+            <b>"Match"</b>
+            {step("Fewer", "–", -1)}
+            {step("More", "+", 1)}
+            <span role="status">{move || status::rounds(now.get())}</span>
         </div>
     }
 }

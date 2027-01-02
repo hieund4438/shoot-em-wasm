@@ -13,6 +13,7 @@ use web_sys::{BinaryType, WebSocket};
 
 use crate::{
     js,
+    menu::RoundsRow,
     state::{App, Menu, use_app},
     store,
 };
@@ -198,9 +199,9 @@ pub fn LanPanel() -> impl IntoView {
             </div>
         }
     };
+    let closed = move || !seated() || playing();
     let map = move |k: usize| {
         let chosen = move || lobby.with(|l| l.map == k).to_string();
-        let closed = move || !seated() || playing();
         view! {
             <button id=format!("lanMap{k}") title=MAPS[k].about aria-pressed=chosen disabled=closed
                 on:click=move |_| lan.send(&ToServer::Map(k))>{MAPS[k].name}</button>
@@ -225,6 +226,8 @@ pub fn LanPanel() -> impl IntoView {
             <label>"Your name " <input id="name" type="text" maxlength=NAME placeholder="Player" prop:value=move || lan.name.get() on:change=rename/></label>
             <div id="teams">{team(0)}{team(1)}</div>
             <div class="row" id="lanMaps"><b>"Map"</b>{(0..MAPS.len()).map(map).collect_view()}</div>
+            <RoundsRow id="lanRounds" now=Signal::derive(move || lobby.with(|l| l.rounds)) closed=Signal::derive(closed)
+                change=move |n| lan.send(&ToServer::Rounds(n))/>
             <p id="lanStatus" role="status">{status}</p>
             <button class="go" id="lanStart" class:off=move || !can_start() on:click=move |_| lan.send(&ToServer::Start)>"Start the match"</button>
             <div class="row" class:off=move || !seated()>

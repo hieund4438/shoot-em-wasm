@@ -3,7 +3,7 @@
 use sim::{
     Event, HZ, Input, Vec2,
     lan::{Lobby, NAME, Snapshot, ToPage, ToServer, pack},
-    raid::{MAPS, Raid, SHOP, Stage, TEAM, UNITS, team},
+    raid::{MAPS, ROUNDS, Raid, SHOP, Stage, TEAM, UNITS, USUAL_ROUNDS, team},
 };
 use tokio::sync::mpsc::Sender;
 
@@ -65,12 +65,18 @@ impl Person {
     }
 }
 
-#[derive(Default)]
 pub struct Room {
     people: Vec<Person>,
     raid: Option<Raid>,
-    /// For the next match.
+    /// For the next match, like `rounds`.
     map: usize,
+    rounds: u32,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Self { people: vec![], raid: None, map: 0, rounds: USUAL_ROUNDS }
+    }
 }
 
 impl Room {
@@ -111,6 +117,12 @@ impl Room {
             ToServer::Map(map) => {
                 if place.is_some() && !self.playing() && map < MAPS.len() {
                     self.map = map;
+                    self.tell_lobby();
+                }
+            }
+            ToServer::Rounds(rounds) => {
+                if place.is_some() && !self.playing() && ROUNDS.contains(&rounds) {
+                    self.rounds = rounds;
                     self.tell_lobby();
                 }
             }
@@ -173,6 +185,7 @@ impl Room {
             humans[i] = true;
         }
         let mut raid = Raid::with_humans(self.map, random.hash_one(0) as u32, humans);
+        raid.rounds = self.rounds;
         raid.events.clear();
         for p in &mut self.people {
             p.ready = false;
@@ -195,7 +208,7 @@ impl Room {
                 places[i] = Some(p.name.clone());
             }
         }
-        Lobby { places, you, playing: self.playing(), map: self.map }
+        Lobby { places, you, playing: self.playing(), map: self.map, rounds: self.rounds }
     }
 
     /// Move the match on by a tick and tell everybody what changed.
@@ -371,23 +384,30 @@ mod tests {
     }
 
     #[test]
-    fn players_choose_the_map_between_matches() {
+    fn players_choose_the_map_and_the_rounds_between_matches() {
         let mut room = Room::default();
         let (mut a, mut b) = (Page::open(&mut room, 1), Page::open(&mut room, 2));
         // Only people in a team have a say, and only about maps that exist.
         room.hear(1, ToServer::Map(1));
+        room.hear(1, ToServer::Rounds(4));
         room.hear(1, ToServer::Join(0));
         room.hear(1, ToServer::Map(MAPS.len()));
+        for rounds in [0, 1, 31, u32::MAX] {
+            room.hear(1, ToServer::Rounds(rounds));
+        }
         room.step();
         b.read();
-        assert_eq!(b.lobby.map, 0);
+        assert_eq!((b.lobby.map, b.lobby.rounds), (0, USUAL_ROUNDS));
         room.hear(1, ToServer::Map(1));
+        room.hear(1, ToServer::Rounds(4));
         room.hear(1, ToServer::Start);
         room.hear(1, ToServer::Map(0));
+        room.hear(1, ToServer::Rounds(20));
         room.step();
         a.read();
         b.read();
         assert_eq!((a.lobby.map, b.lobby.map, a.raid.map, a.faced), (1, 1, 1, 1));
+        assert_eq!((a.lobby.rounds, b.lobby.rounds, a.raid.rounds), (4, 4, 4));
         assert!(a.raid.attacking(0) && a.raid.units[0].pos == room.raid.as_ref().unwrap().units[0].pos);
     }
 
@@ -452,6 +472,7 @@ mod tests {
         b.read();
         for p in [&a, &b] {
             let rounds = p.raid.score[0] + p.raid.score[1];
+            assert_eq!(rounds, USUAL_ROUNDS);
             let count = |f: fn(&Event) -> bool| p.heard.iter().filter(|e| f(e)).count() as u32;
             assert_eq!(count(|e| matches!(e, Event::MatchOver)), 1);
             assert_eq!(count(|e| matches!(e, Event::RoundStart)), rounds);

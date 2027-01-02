@@ -2,6 +2,8 @@
 //! plant a bomb at one of two sites and guard it until it goes off; defenders stop them or defuse it.
 //! Money buys guns between rounds.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -22,10 +24,10 @@ use shop::slot_for;
 
 pub const TEAM: usize = 5;
 pub const UNITS: usize = TEAM * 2;
-/// Rounds needed to win.
-pub const GOAL: u32 = 6;
-/// The sides swap after this many rounds.
-pub const HALF_TIME: u32 = 5;
+/// How many rounds a match can have.
+pub const ROUNDS: RangeInclusive<u32> = 2..=30;
+/// How many it has unless somebody chooses.
+pub const USUAL_ROUNDS: u32 = 10;
 pub const FUSE: u32 = HZ * 35;
 const BUY: u32 = HZ * 15;
 const LIVE: u32 = HZ * 90;
@@ -86,6 +88,11 @@ fn flat(a: Vec3, b: Vec3) -> f32 {
 /// Whether `b` can be reached with the hands from `a`.
 fn close(a: Vec3, b: Vec3, reach: f32) -> bool {
     flat(a, b) < reach && (a.y - b.y).abs() < FLOOR
+}
+
+/// The sides swap after this many of `rounds` rounds.
+pub fn half_time(rounds: u32) -> u32 {
+    rounds / 2
 }
 
 /// Ticks between two beeps with `left` ticks on the fuse.
@@ -269,6 +276,8 @@ pub struct Raid {
     /// Ticks until the stage ends.
     pub left: u32,
     pub round: u32,
+    /// The match is over after this many, whatever the score.
+    pub rounds: u32,
     pub score: [u32; 2],
     /// The team attacking in this half.
     pub attackers: usize,
@@ -317,6 +326,7 @@ impl Raid {
             stage: Stage::Buy,
             left: BUY,
             round: 0,
+            rounds: USUAL_ROUNDS,
             score: [0; 2],
             attackers: 0,
             bomb: Bomb::Carried(0),
@@ -356,13 +366,13 @@ impl Raid {
     // ---- rounds ----
 
     fn begin_round(&mut self) {
-        if self.round == HALF_TIME {
+        let new_half = self.round == half_time(self.rounds);
+        if new_half {
             self.attackers = 1 - self.attackers;
             self.losses = [0; 2];
         }
         for i in 0..UNITS {
             let attacking = self.attacking(i);
-            let new_half = self.round == HALF_TIME;
             let (skill, phase) = (self.units[i].mind.skill, self.units[i].mind.phase);
             let u = &mut self.units[i];
             if new_half {
@@ -527,7 +537,7 @@ impl Raid {
                 self.tell(To::All, Event::Go);
             }
             Stage::Live => self.end_round(1 - self.attackers, Why::TimeUp),
-            Stage::Over if self.score.contains(&GOAL) => {
+            Stage::Over if self.round >= self.rounds => {
                 self.stage = Stage::Done;
                 self.tell(To::All, Event::MatchOver);
             }

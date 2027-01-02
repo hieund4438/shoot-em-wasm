@@ -429,3 +429,42 @@ fn bots_go_shopping_before_every_round() {
     }
     assert!(g.units[0].gun(Slot::Main).is_none(), "people shop for themselves");
 }
+
+/// Plays a match in which every opponent of the winner drops at once, and returns which team attacked in
+/// each round.
+fn sides(rounds: u32, winner: impl Fn(u32) -> usize) -> (Raid, Vec<usize>) {
+    let mut g = Raid::new(0, 1);
+    g.rounds = rounds;
+    let mut attackers = vec![];
+    while g.stage != Stage::Done {
+        if g.stage == Stage::Buy {
+            attackers.push(g.attackers);
+            if g.round > 1 && g.round == half_time(rounds) + 1 {
+                assert!(g.units.iter().all(|u| u.money <= PURSE), "everybody starts over");
+            }
+            g.ready();
+            g.step(&Input::default());
+            let loser = 1 - winner(g.round);
+            g.units[loser * TEAM..][..TEAM].iter_mut().for_each(|u| u.hp = 0.0);
+        }
+        g.step(&Input::default());
+    }
+    (g, attackers)
+}
+
+#[test]
+fn a_match_has_as_many_rounds_as_chosen_and_swaps_sides_halfway() {
+    for rounds in ROUNDS {
+        // One team wins everything, and still has to defend for the whole second half.
+        let (g, attackers) = sides(rounds, |_| 0);
+        let half = half_time(rounds) as usize;
+        assert_eq!((g.round, g.score), (rounds, [rounds, 0]));
+        assert_eq!(attackers, [vec![0; half], vec![1; rounds as usize - half]].concat());
+    }
+}
+
+#[test]
+fn a_match_can_end_in_a_draw() {
+    let (g, _) = sides(6, |round| round as usize % 2);
+    assert_eq!((g.round, g.score), (6, [3, 3]));
+}
