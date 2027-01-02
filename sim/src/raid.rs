@@ -402,6 +402,8 @@ impl Raid {
         let homes = bots::split_team(&mut self.rng, 3, Some(2));
         let post_off = [self.rng.below(3), self.rng.below(3), self.rng.below(3)];
         let mut zone_seen = [0usize; 3];
+        // The shop has to be open before the bots go there.
+        (self.stage, self.left) = (Stage::Buy, BUY);
         for i in 0..UNITS {
             let slot = i % TEAM;
             if self.attacking(i) {
@@ -422,7 +424,6 @@ impl Raid {
         }
         self.bomb = Bomb::Carried(self.attackers * TEAM + self.rng.below(TEAM));
         self.round += 1;
-        (self.stage, self.left) = (Stage::Buy, BUY);
         self.tell(To::All, Event::RoundStart);
     }
 

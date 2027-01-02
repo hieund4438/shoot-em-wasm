@@ -415,3 +415,17 @@ fn people_and_bots_take_the_same_damage() {
     assert_eq!(g.units[0].hp, 70.0);
     assert_eq!(g.units[1].hp, 70.0);
 }
+
+#[test]
+fn bots_go_shopping_before_every_round() {
+    let mut g = Raid::new(0, 1);
+    for u in &mut g.units {
+        u.money = 10_000;
+    }
+    g.stage = Stage::Over;
+    g.begin_round();
+    for u in &g.units[1..] {
+        assert!(u.gun(Slot::Main).is_some() && u.armor == 100.0, "{:?} {}", u.guns, u.money);
+    }
+    assert!(g.units[0].gun(Slot::Main).is_none(), "people shop for themselves");
+}
