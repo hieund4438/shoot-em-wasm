@@ -6,6 +6,7 @@
 pub use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+pub mod dust;
 pub mod io;
 pub mod knife;
 pub mod lan;
@@ -682,8 +683,8 @@ fn footstep(since: &mut f32, old: &Body, new: &Body, full: f32) -> Option<f32> {
 
 /// Distance to the first wall or the floor.
 fn wall_dist(solids: &[Solid], o: Vec3, d: Vec3) -> f32 {
-    let floor = if d.y < 0.0 { -o.y / d.y } else { 80.0 };
-    solids.iter().filter_map(|s| ray_box(o, d, s)).fold(floor.min(80.0), f32::min)
+    let floor = if d.y < 0.0 { -o.y / d.y } else { 140.0 };
+    solids.iter().filter_map(|s| ray_box(o, d, s)).fold(floor.min(140.0), f32::min)
 }
 
 /// How much stands in the way of a sound from `p` to an ear at `ear`, from 0 for nothing to 1 for walls

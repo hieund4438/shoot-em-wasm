@@ -2,30 +2,20 @@
 
 use std::{cmp::Reverse, collections::BinaryHeap};
 
-use crate::{HEIGHT, RADIUS, STEP, Solid, Vec2, Vec3, io::HALF, overlaps};
+use crate::{HEIGHT, RADIUS, STEP, Solid, Vec2, Vec3, overlaps};
 
-/// Squares of one metre along each side.
-pub(crate) const N: usize = (HALF * 2.0) as usize;
 /// Room that bots keep between their middle and a wall.
 const ROOM: f32 = 0.55;
 
 /// Places to stand, at most one per square and floor, and the steps between them.
 pub(crate) struct Grid {
+    half: f32,
+    n: usize,
     pub spots: Vec<Vec3>,
     /// The spots in each square.
     cells: Vec<Vec<usize>>,
     /// Neighbours of each spot with what it costs to get there.
     links: Vec<Vec<(usize, u32)>>,
-}
-
-fn centre(x: usize, z: usize) -> Vec3 {
-    Vec3::new(x as f32 + 0.5 - HALF, 0.0, z as f32 + 0.5 - HALF)
-}
-
-/// The square around `p`.
-fn square(p: Vec3) -> usize {
-    let k = |v: f32| ((v + HALF) as usize).min(N - 1);
-    k(p.z) * N + k(p.x)
 }
 
 /// Height of the feet after moving to `p` from a place nearby, or nothing if the way is blocked.
@@ -42,13 +32,29 @@ fn footing(near: &[Solid], mut p: Vec3) -> Option<f32> {
 }
 
 impl Grid {
+    fn centre(half: f32, x: usize, z: usize) -> Vec3 {
+        Vec3::new(x as f32 + 0.5 - half, 0.0, z as f32 + 0.5 - half)
+    }
+
+    /// The square around `p`.
+    fn square(&self, p: Vec3) -> usize {
+        let k = |v: f32| ((v + self.half).max(0.0) as usize).min(self.n - 1);
+        k(p.z) * self.n + k(p.x)
+    }
+
+    /// Total number of ground squares in the grid.
+    pub fn len(&self) -> usize {
+        self.n * self.n
+    }
+
     /// With `climb` bots also use stairs and whatever those lead to. Places that are cut off from
     /// the rest of the map are left out.
-    pub fn new(solids: &[Solid], climb: bool) -> Self {
-        let (mut spots, mut cells) = (vec![], vec![vec![]; N * N]);
-        let mut around = Vec::with_capacity(N * N);
-        for i in 0..N * N {
-            let c = centre(i % N, i / N);
+    pub fn new(solids: &[Solid], half: f32, climb: bool) -> Self {
+        let n = (half * 2.0) as usize;
+        let (mut spots, mut cells) = (vec![], vec![vec![]; n * n]);
+        let mut around = Vec::with_capacity(n * n);
+        for i in 0..n * n {
+            let c = Self::centre(half, i % n, i / n);
             let near: Vec<Solid> = solids
                 .iter()
                 .filter(|s| c.x + 2.0 > s.min.x && c.x - 2.0 < s.max.x && c.z + 2.0 > s.min.z && c.z - 2.0 < s.max.z)
@@ -63,7 +69,7 @@ impl Grid {
             let step = if climb { STEP } else { 0.0 };
             for y in floors {
                 let p = c.with_y(y);
-                let edge = p.x.abs().max(p.z.abs()) < HALF - 0.6;
+                let edge = p.x.abs().max(p.z.abs()) < half - 0.6;
                 let tight = near.iter().any(|s| {
                     let q = p.clamp(s.min, s.max) - p;
                     let beside = Vec2::new(q.x, q.z).length() < ROOM;
@@ -76,13 +82,13 @@ impl Grid {
             }
             around.push(near);
         }
-        let mut g = Grid { links: vec![vec![]; spots.len()], spots, cells };
+        let mut g = Grid { half, n, links: vec![vec![]; spots.len()], spots, cells };
         for a in 0..g.spots.len() {
             let from = g.spots[a];
             for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let d = Vec3::new(dx as f32, 0.0, dz as f32);
                 let y = (1..=8).try_fold(from.y, |y, k| {
-                    footing(&around[square(from)], (from + d * (k as f32 / 8.0)).with_y(y))
+                    footing(&around[g.square(from)], (from + d * (k as f32 / 8.0)).with_y(y))
                 });
                 let b = y.and_then(|y| g.spot((from + d).with_y(y)));
                 g.links[a].extend(b.map(|b| (b, 10)));
@@ -92,7 +98,7 @@ impl Grid {
         for a in 0..g.spots.len() {
             let sides: Vec<usize> = g.links[a].iter().filter(|l| l.1 == 10).map(|l| l.0).collect();
             for (dx, dz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-                let corner = square(g.spots[a] + Vec3::new(dx, 0.0, dz));
+                let corner = g.square(g.spots[a] + Vec3::new(dx, 0.0, dz));
                 for &b in &g.cells[corner] {
                     let ways = sides.iter().filter(|&&s| g.links[s].contains(&(b, 10))).count();
                     if ways == 2 {
@@ -139,7 +145,7 @@ impl Grid {
 
     /// The spot for somebody standing at `p`, unless bots keep off that place.
     pub fn spot(&self, p: Vec3) -> Option<usize> {
-        self.cells[square(p)].iter().copied().find(|&s| (self.spots[s].y - p.y).abs() < 0.6)
+        self.cells[self.square(p)].iter().copied().find(|&s| (self.spots[s].y - p.y).abs() < 0.6)
     }
 
     /// The spot closest to `p`; bots can be pushed off the grid.
@@ -209,7 +215,7 @@ mod tests {
 
     #[test]
     fn paths_climb_stairs_and_cross_bridges_or_pass_below() {
-        let g = Grid::new(&stairs_and_bridge(), true);
+        let g = Grid::new(&stairs_and_bridge(), 36.0, true);
         let over = g.path(Vec3::new(-8.0, 0.0, 2.5), Vec3::new(14.0, 2.8, 2.5));
         assert!(over.iter().any(|p| p.x > 7.0 && p.x < 11.0 && p.y == 2.8), "{over:?}");
         let under = g.path(Vec3::new(9.0, 0.0, -5.0), Vec3::new(9.0, 0.0, 9.0));
@@ -218,7 +224,7 @@ mod tests {
 
     #[test]
     fn without_climbing_everything_stays_on_the_ground() {
-        let g = Grid::new(&stairs_and_bridge(), false);
+        let g = Grid::new(&stairs_and_bridge(), 36.0, false);
         assert!(g.cells.iter().flatten().all(|&s| g.spots[s].y == 0.0));
     }
 }
