@@ -72,7 +72,7 @@ const HOUSES: [([f32; 2], [f32; 2], f32, usize); 24] = [
     ([22.0, 28.0], [-28.0, -24.0], 5.6, 3),
     // the chapel in the churchyard and the bell tower
     ([-28.0, -24.0], [-19.0, -11.0], 8.4, 5),
-    ([1.0, 5.0], [-22.0, -18.0], 13.0, 5),
+    ([0.0, 6.0], [-22.0, -18.0], 13.0, 5),
 ];
 /// The house over the covered passage into the market, and how high the passage is.
 const PASSAGE: ([f32; 2], [f32; 2], f32) = ([6.0, 11.0], [-20.0, -8.0], 7.0);
@@ -106,21 +106,21 @@ pub fn roofs() -> Vec<Roof> {
 }
 
 #[derive(Default)]
-struct Builder(Vec<Part>);
+pub(crate) struct Builder(pub(crate) Vec<Part>);
 
 impl Builder {
-    fn block(&mut self, stuff: Stuff, x: [f32; 2], y: [f32; 2], z: [f32; 2]) {
+    pub(crate) fn block(&mut self, stuff: Stuff, x: [f32; 2], y: [f32; 2], z: [f32; 2]) {
         let solid = Solid { min: Vec3::new(x[0], y[0], z[0]), max: Vec3::new(x[1], y[1], z[1]) };
         self.0.push(Part { stuff, solid });
     }
 
     /// Something that stands on the floor at height `c.y`, by half its size and its height.
-    fn prop(&mut self, stuff: Stuff, c: [f32; 3], half: [f32; 2], h: f32) {
+    pub(crate) fn prop(&mut self, stuff: Stuff, c: [f32; 3], half: [f32; 2], h: f32) {
         self.block(stuff, [c[0] - half[0], c[0] + half[0]], [c[1], c[1] + h], [c[2] - half[1], c[2] + half[1]]);
     }
 
     /// Stairs up to the deck. They end at `top` and lead there against `away`, a unit step in x or z.
-    fn stairs(&mut self, across: [f32; 2], top: f32, away: [f32; 2]) {
+    pub(crate) fn stairs(&mut self, across: [f32; 2], top: f32, away: [f32; 2]) {
         for k in 1..STEPS {
             let h = DECK * k as f32 / STEPS as f32;
             let reach = top + (away[0] + away[1]) * TREAD * (STEPS - k) as f32;
@@ -224,6 +224,10 @@ pub fn parts() -> Vec<Part> {
     b.prop(Wood, [-21.6, DECK, -19.4], [0.8, 0.8], 1.1);
     b.prop(Tree, [-12.8, DECK, -15.8], [0.7, 0.7], 0.6);
     // squares and lanes
+    // crates stacked in the two lanes down to where defenders start, so that nobody looks along
+    // them from where attackers start
+    b.prop(Wood, [-7.2, 0.0, -20.5], [1.3, 1.3], 2.6);
+    b.prop(Wood, [1.2, 0.0, -12.0], [1.2, 0.8], 2.6);
     b.prop(Basin, [1.5, 0.0, 3.0], [1.7, 1.7], 0.7);
     b.prop(Stone, [1.5, 0.0, 3.0], [0.3, 0.3], 2.3);
     b.prop(Wood, [4.6, 0.0, 14.5], [1.7, 0.9], 1.3);

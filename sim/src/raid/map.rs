@@ -70,7 +70,7 @@ impl Patch {
     }
 }
 
-pub static MAPS: [&Map; 3] = [&DEPOT, &town::MAP, &dust::MAP];
+pub static MAPS: [&Map; 5] = [&DEPOT, &town::MAP, &dust::MAP, &crate::medina::MAP, &crate::serra::MAP];
 
 pub(super) static DEPOT: Map = Map {
     name: "Depot",
@@ -121,6 +121,8 @@ fn depot() -> Vec<Solid> {
         (11.0, -18.0, 2.0, 7.0, 5.0),
         // middle
         (0.0, -12.0, 2.5, 2.0, 2.7),
+        // in front of the gates, so that nobody looks through them from spawn to spawn
+        (0.0, 8.0, 3.5, 0.75, 2.7),
         (4.0, 13.0, 1.5, 1.5, 1.1),
         (-5.0, 20.0, 1.5, 1.5, 2.7),
         (-3.5, -4.0, 1.0, 1.0, 1.1),

@@ -1,10 +1,13 @@
-//! Draws Dust, the desert sandstone town. Everything is merged into one mesh per texture, so
+//! Draws the desert towns, Dust and Medina. Everything is merged into one mesh per texture, so
 //! phones and browsers get only a handful of draw calls.
 
 use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
-use sim::dust::{self, HALF, Stuff};
+use sim::{
+    dust::{self, Part, Stuff},
+    medina,
+};
 
 use crate::mesh::{self, Front, Rgb, SIDE, Shape, Skin};
 
@@ -27,6 +30,8 @@ const DOME: Rgb = [0.92, 0.85, 0.72];
 
 #[derive(Default)]
 struct Dust {
+    /// Walls that face out beyond this are behind the edge of the map, where nobody sees them.
+    edge: f32,
     stucco: Shape,
     stone: Shape,
     planks: Shape,
@@ -55,7 +60,7 @@ impl Dust {
         .enumerate()
         {
             let out = [Vec3::Z, Vec3::NEG_Z, Vec3::X, Vec3::NEG_X][k];
-            if (from * out.abs()).abs().max_element() > HALF - 1.0 {
+            if (from * out.abs()).abs().max_element() > self.edge {
                 continue;
             }
             let f = Front { from: from.with_y(min.y), along, out, len, top: max.y - min.y };
@@ -283,6 +288,38 @@ pub fn sand(x: usize, y: usize) -> u8 {
     }
 }
 
+/// The parts of a desert town, its arches and its domes, on a map of the given half side.
+struct Plan {
+    half: f32,
+    parts: Vec<Part>,
+    arches: &'static [([f32; 2], [f32; 2], f32, bool)],
+    domes: &'static [([f32; 3], f32)],
+}
+
+fn draw(
+    plan: Plan,
+    cmd: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    root: Entity,
+) {
+    let mut d = Dust { edge: plan.half - 1.0, ..default() };
+    for (seed, p) in plan.parts.into_iter().enumerate() {
+        d.part(p.stuff, p.solid.min, p.solid.max, seed);
+    }
+    for &(x, z, top, along_x) in plan.arches {
+        d.arch(x, z, top, along_x);
+    }
+    for &(at, r) in plan.domes {
+        d.dome(at, r);
+    }
+
+    let skin = |paint: mesh::Paint, metres| Skin { paint, metres, roughness: 0.94, reflectance: 0.16 };
+    let parts = [(d.stucco, skin(stucco, 2.4)), (d.stone, skin(masonry, 1.8)), (d.planks, skin(planks, 1.4))];
+    mesh::spawn(cmd, meshes, mats, images, root, parts);
+}
+
 pub fn setup(
     cmd: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -290,18 +327,17 @@ pub fn setup(
     images: &mut Assets<Image>,
     root: Entity,
 ) {
-    let mut d = Dust::default();
-    for (seed, p) in dust::parts().into_iter().enumerate() {
-        d.part(p.stuff, p.solid.min, p.solid.max, seed);
-    }
-    for (x, z, top, along_x) in dust::ARCHES {
-        d.arch(x, z, top, along_x);
-    }
-    for (at, r) in dust::DOMES {
-        d.dome(at, r);
-    }
+    let plan = Plan { half: dust::HALF, parts: dust::parts(), arches: &dust::ARCHES, domes: &dust::DOMES };
+    draw(plan, cmd, meshes, mats, images, root);
+}
 
-    let skin = |paint: mesh::Paint, metres| Skin { paint, metres, roughness: 0.94, reflectance: 0.16 };
-    let parts = [(d.stucco, skin(stucco, 2.4)), (d.stone, skin(masonry, 1.8)), (d.planks, skin(planks, 1.4))];
-    mesh::spawn(cmd, meshes, mats, images, root, parts);
+pub fn setup_medina(
+    cmd: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    root: Entity,
+) {
+    let plan = Plan { half: medina::HALF, parts: medina::parts(), arches: &medina::ARCHES, domes: &medina::DOMES };
+    draw(plan, cmd, meshes, mats, images, root);
 }

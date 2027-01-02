@@ -157,6 +157,28 @@ impl Grid {
         })
     }
 
+    /// How far every spot is from `from`, walking, in tenths of a metre. Spots that cannot be
+    /// reached are `u32::MAX`.
+    #[cfg(test)]
+    pub fn distances(&self, from: Vec3) -> Vec<u32> {
+        let start = self.near(from);
+        let mut cost = vec![u32::MAX; self.spots.len()];
+        let mut open = BinaryHeap::from([Reverse((0, start))]);
+        cost[start] = 0;
+        while let Some(Reverse((c, i))) = open.pop() {
+            if c > cost[i] {
+                continue;
+            }
+            for &(j, step) in &self.links[i] {
+                if c + step < cost[j] {
+                    cost[j] = c + step;
+                    open.push(Reverse((c + step, j)));
+                }
+            }
+        }
+        cost
+    }
+
     /// A* with diagonal steps. The result runs backwards, so the next spot is popped off its end.
     pub fn path(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
         let (start, goal) = (self.near(from), self.near(to));

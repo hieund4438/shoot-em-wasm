@@ -39,8 +39,6 @@ const SPEED: f32 = 6.2;
 const HEAD: f32 = 4.0;
 /// Share of the damage that gets through armor.
 const ARMOR: f32 = 0.75;
-/// Bots hurt people less than each other: this is meant to be a relaxed game.
-const MERCY: f32 = 0.8;
 const REACH: f32 = 1.8;
 /// How far bots go out of their way for a better gun on the ground.
 const DETOUR: f32 = 9.0;
@@ -389,13 +387,36 @@ impl Raid {
         self.drops.clear();
         self.site = self.rng.below(2);
         self.alarm = None;
+        let routes = self.map().routes[self.site];
+        let lanes = bots::split_team(&mut self.rng, routes.len(), None);
+        let mut lane_size = [0usize; 4];
+        for &l in &lanes {
+            if l < lane_size.len() {
+                lane_size[l] += 1;
+            }
+        }
+        // Heavy rushes (4-5 attackers down one lane) move out quickly together; splits stagger more.
+        let fast_rush = lane_size.into_iter().any(|n| n >= 4);
+        let max_wait = if fast_rush { HZ as usize * 3 / 2 } else { HZ as usize * 5 };
+        // Defenders split across A (0), B (1) and Mid (2), never stacking all 5 in Mid.
+        let homes = bots::split_team(&mut self.rng, 3, Some(2));
+        let post_off = [self.rng.below(3), self.rng.below(3), self.rng.below(3)];
+        let mut zone_seen = [0usize; 3];
+        // The shop has to be open before the bots go there.
+        (self.stage, self.left) = (Stage::Buy, BUY);
         for i in 0..UNITS {
-            let ways = self.map().routes[self.site];
-            let (way, wait) = (self.rng.below(ways.len()), self.rng.below(HZ as usize * 5) as u32);
-            self.units[i].mind.post = self.rng.below(3);
+            let slot = i % TEAM;
             if self.attacking(i) {
-                self.units[i].mind.via = Some(ways[way]);
+                let via = routes[lanes[slot]];
+                let wait = self.rng.below(max_wait) as u32;
+                self.units[i].mind.via = Some(via);
                 self.units[i].mind.wait = wait;
+                self.units[i].mind.post = self.rng.below(3);
+            } else {
+                let home = homes[slot];
+                self.units[i].mind.home = home;
+                self.units[i].mind.post = (post_off[home] + zone_seen[home]) % 3;
+                zone_seen[home] += 1;
             }
             if !self.humans[i] {
                 self.shop_for(i);
@@ -403,7 +424,6 @@ impl Raid {
         }
         self.bomb = Bomb::Carried(self.attackers * TEAM + self.rng.below(TEAM));
         self.round += 1;
-        (self.stage, self.left) = (Stage::Buy, BUY);
         self.tell(To::All, Event::RoundStart);
     }
 

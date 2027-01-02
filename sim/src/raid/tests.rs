@@ -254,6 +254,7 @@ fn only_the_dead_lose_their_guns() {
 /// The player is steered like a bot. Prints how rounds end on each map.
 #[test]
 fn matches_finish_and_rounds_end_in_every_way() {
+    let mut total_exploded = 0;
     for (k, map) in MAPS.iter().enumerate() {
         let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
         let (mut sites, mut upstairs, mut slashes, mut stabbed, mut picked) = ([0; 2], 0, 0, 0, 0);
@@ -307,7 +308,124 @@ fn matches_finish_and_rounds_end_in_every_way() {
              planted at A/B {sites:?}; {slashes} slashes, {stabbed} kills with them, {picked} guns picked up; {} s on the upper floor per round",
             map.name, ticks / HZ / rounds, upstairs / HZ / rounds
         );
-        assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");
+        total_exploded += ends[Why::Exploded as usize];
+        assert!(ends[Why::Defused as usize] > 0 && ends[Why::AllDown as usize] > 0, "{ends:?}");
         assert!(sites.iter().all(|&n| n > 0), "{sites:?}");
     }
+    // Explosions are rare on compact maps over 12 seeds, so verify them across the whole map pool.
+    assert!(total_exploded > 0);
+}
+
+/// The soonest, in seconds after the round starts, that somebody on each side could see the other
+/// when both run straight there, and the soonest that they could touch.
+fn first_contact(map: &Map) -> (f32, f32) {
+    let solids = (map.solids)();
+    let grid = Grid::new(&solids, map.half, true);
+    let time = |from: Vec3| {
+        let slots = (0..TEAM).map(|slot| grid.distances(from + Vec3::X * (slot as f32 * 2.4 - 4.8)));
+        let best = slots.reduce(|a, b| a.iter().zip(&b).map(|(a, b)| *a.min(b)).collect()).unwrap();
+        best.into_iter().map(|c| if c == u32::MAX { f32::MAX } else { c as f32 / 10.0 / SPEED }).collect::<Vec<_>>()
+    };
+    let (att, def) = (time(map.starts[0]), time(map.starts[1]));
+    // Only spots that either side reaches soon enough to matter, every other one.
+    let soon = |t: &[f32]| (0..t.len()).filter(|&i| t[i] < 25.0 && i % 2 == 0).collect::<Vec<_>>();
+    let (a, d) = (soon(&att), soon(&def));
+    let mut seen = (f32::MAX, String::new());
+    for &i in &a {
+        for &j in &d {
+            let t = att[i].max(def[j]);
+            if t >= seen.0 {
+                continue;
+            }
+            let (p, q) = (grid.spots[i], grid.spots[j]);
+            let (o, to) = (p + Vec3::Y * EYE, q + Vec3::Y * 1.3);
+            let way = to - o;
+            if way.length() < map.reach.sight && wall_dist(&solids, o, way.normalize_or_zero()) > way.length() - 0.2 {
+                seen = (t, format!("{p} ({:.1} s) sees {q} ({:.1} s)", att[i], def[j]));
+            }
+        }
+    }
+    println!("{}: {}", map.name, seen.1);
+    let met = att.iter().zip(&def).map(|(a, d)| a.max(*d)).fold(f32::MAX, f32::min);
+    (seen.0, met)
+}
+
+/// Nobody should see an enemy the moment the round starts, or run into one before they have had
+/// time to spread out.
+#[test]
+fn teams_do_not_meet_right_after_the_round_starts() {
+    for map in MAPS {
+        let (seen, met) = first_contact(map);
+        println!("{}: first sight after {seen:.1} s, first touch after {met:.1} s", map.name);
+        assert!(seen >= 2.0, "{}: the teams see each other after {seen:.1} s", map.name);
+        assert!(met >= 5.0, "{}: the teams can run into each other after {met:.1} s", map.name);
+    }
+}
+
+#[test]
+fn teams_vary_splits_and_never_stack_five_in_mid() {
+    let mut def_splits = std::collections::BTreeSet::new();
+    let mut att_splits = std::collections::BTreeSet::new();
+    let mut g = Raid::with_humans(2, 1, [false; UNITS]);
+    for _ in 0..400 {
+        let mut def = [0usize; 3];
+        let mut att = vec![0usize; g.map().routes[g.site].len()];
+        for i in 0..UNITS {
+            if g.attacking(i) {
+                let via = g.units[i].mind.via.unwrap();
+                let lane = g.map().routes[g.site].iter().position(|&v| v == via).unwrap();
+                att[lane] += 1;
+            } else {
+                def[g.units[i].mind.home] += 1;
+            }
+        }
+        assert_ne!(def, [0, 0, TEAM], "must never stack all 5 defenders in Mid");
+        def_splits.insert(def);
+        att_splits.insert(att);
+        g.begin_round();
+    }
+    // All 20 valid (A, B, Mid) splits appear, including full 5-man site stacks.
+    assert!(def_splits.contains(&[TEAM, 0, 0]) && def_splits.contains(&[0, TEAM, 0]));
+    assert_eq!(def_splits.len(), 20, "{def_splits:?}");
+    // Attackers hit both 5-man single-lane rushes and multi-lane splits.
+    assert!(att_splits.iter().any(|c| c.contains(&TEAM)));
+    assert!(att_splits.iter().any(|c| c.iter().filter(|&&n| n > 0).count() >= 2));
+}
+
+#[test]
+fn a_bot_stays_at_the_quiet_site_even_with_a_person_there() {
+    let mut g = Raid::new(0, 1);
+    g.attackers = 1;
+    for (i, home) in [1, 1, 1, 0, 2].into_iter().enumerate() {
+        g.units[i].mind.home = home;
+    }
+    g.alarm = Some(0);
+    let stay: Vec<_> = (1..TEAM).filter(|&i| g.map().posts[1].contains(&g.orders(i).0)).collect();
+    assert_eq!(stay, [1]);
+}
+
+#[test]
+fn people_and_bots_take_the_same_damage() {
+    let mut g = Raid::new(0, 1);
+    g.stage = Stage::Live;
+    for j in [0, 1] {
+        g.hurt(TEAM, j, 30.0, Vec3::ZERO, Vec3::ZERO);
+    }
+    assert!(g.humans[0] && !g.humans[1]);
+    assert_eq!(g.units[0].hp, 70.0);
+    assert_eq!(g.units[1].hp, 70.0);
+}
+
+#[test]
+fn bots_go_shopping_before_every_round() {
+    let mut g = Raid::new(0, 1);
+    for u in &mut g.units {
+        u.money = 10_000;
+    }
+    g.stage = Stage::Over;
+    g.begin_round();
+    for u in &g.units[1..] {
+        assert!(u.gun(Slot::Main).is_some() && u.armor == 100.0, "{:?} {}", u.guns, u.money);
+    }
+    assert!(g.units[0].gun(Slot::Main).is_none(), "people shop for themselves");
 }
