@@ -205,10 +205,6 @@ impl Patch {
 }
 
 pub static MAPS: [&Map; 3] = [&DEPOT, &town::MAP, &dust::MAP];
-/// Index of the town in [`MAPS`].
-pub const TOWN: usize = 1;
-/// Index of the desert map in [`MAPS`].
-pub const DUST: usize = 2;
 
 static DEPOT: Map = Map {
     name: "Depot",

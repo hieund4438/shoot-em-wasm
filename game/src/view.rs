@@ -16,11 +16,33 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     winit::{UpdateMode, WinitSettings},
 };
-use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{DUST, MAPS, Reach, TOWN}};
+use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{MAPS, Reach}};
 
-use crate::{Lens, Mode, guns, view_dust, view_io, view_raid, view_town, with};
+use crate::{Lens, Mode, guns, mesh::{Paint, SIDE}, view_dust, view_io, view_raid, view_town, with};
 
 const SKY: Color = Color::srgb(0.96, 0.76, 0.56);
+
+/// Draws everything that stands on a map, under the given root.
+type Build = fn(&mut Commands, &mut Assets<Mesh>, &mut Assets<StandardMaterial>, &mut Assets<Image>, Entity);
+
+/// How a place looks.
+struct Look {
+    /// Tint and pattern of the floor.
+    ground: (Color, Paint),
+    /// A map that draws its own buildings and props. Without one, each solid is a plain box and
+    /// the edge gets a wall.
+    build: Option<Build>,
+}
+
+/// The loop, the arena and any map without a look of its own.
+const PLAIN: Look = Look { ground: (Color::srgb(0.90, 0.72, 0.54), tiles), build: None };
+
+/// The look of each map in [`MAPS`], in the same order.
+static LOOKS: [Look; MAPS.len()] = [
+    PLAIN,
+    Look { ground: (Color::srgb(0.72, 0.62, 0.52), view_town::cobbles), build: Some(view_town::setup) },
+    Look { ground: (Color::srgb(0.88, 0.76, 0.56), view_dust::sand), build: Some(view_dust::setup) },
+];
 
 #[derive(Resource)]
 struct Low(bool);
@@ -230,32 +252,24 @@ fn setup(
                 Transform::from_translation(c).with_scale(size),
             ));
         };
-    let floor_tex = images.add(texture(64, tiles));
-    let cobbles = images.add(texture(64, view_town::cobbles));
-    let sand = images.add(texture(64, view_dust::sand));
-    let mut places = vec![(loop_root, ARENA, sim::solids()), (io_root, sim::io::HALF, sim::io::solids())];
-    for (k, map) in MAPS.iter().enumerate() {
-        // Custom-rendered maps draw their own walls and props.
-        let solids = if matches!(k, TOWN | DUST) { vec![] } else { (map.solids)() };
-        places.push((maps[k], map.half, solids));
+    let mut places = vec![(loop_root, ARENA, sim::solids(), &PLAIN), (io_root, sim::io::HALF, sim::io::solids(), &PLAIN)];
+    for (k, (map, look)) in MAPS.iter().zip(&LOOKS).enumerate() {
+        let solids = match look.build {
+            Some(build) => {
+                build(&mut cmd, &mut meshes, &mut mats, &mut images, maps[k]);
+                vec![]
+            }
+            None => (map.solids)(),
+        };
+        places.push((maps[k], map.half, solids, look));
         view_raid::paint_sites(&mut cmd, &kit, maps[k], &map.sites);
     }
-    view_town::setup(&mut cmd, &mut meshes, &mut mats, &mut images, maps[TOWN]);
-    view_dust::setup(&mut cmd, &mut meshes, &mut mats, &mut images, maps[DUST]);
-    for (root, half, solids) in places {
-        let town = root == maps[TOWN];
-        let dust = root == maps[DUST];
-        let (base_color, tex) = if town {
-            (Color::srgb(0.72, 0.62, 0.52), cobbles.clone())
-        } else if dust {
-            (Color::srgb(0.88, 0.76, 0.56), sand.clone())
-        } else {
-            (Color::srgb(0.90, 0.72, 0.54), floor_tex.clone())
-        };
+    for (root, half, solids, look) in places {
+        let (base_color, paint) = look.ground;
         // floor with a tile grid
         let floor = mats.add(StandardMaterial {
             base_color,
-            base_color_texture: Some(tex),
+            base_color_texture: Some(images.add(texture(SIDE, paint))),
             uv_transform: Affine2::from_scale(Vec2::splat(half)),
             perceptual_roughness: 0.95,
             reflectance: 0.15,
@@ -284,7 +298,7 @@ fn setup(
                 &cream,
             );
         }
-        for i in (0..4).filter(|_| !town && !dust) {
+        for i in (0..4).filter(|_| look.build.is_none()) {
             let turn = Quat::from_rotation_y(i as f32 * FRAC_PI_2);
             for (y, h, extra, m) in [(1.6, 3.2, 0.0, &clay), (3.3, 0.3, 0.3, &cream)] {
                 cmd.spawn((

@@ -3,6 +3,7 @@
 
 pub mod ears;
 mod guns;
+mod mesh;
 #[cfg(feature = "probe")]
 mod probe;
 pub mod status;

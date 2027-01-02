@@ -3,10 +3,10 @@
 
 use std::f32::consts::{PI, TAU};
 
-use bevy::{asset::RenderAssetUsages, math::Affine2, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology};
+use bevy::prelude::*;
 use sim::dust::{self, HALF, Stuff};
 
-type Rgb = [f32; 3];
+use crate::mesh::{self, Front, Rgb, SIDE, Shape, Skin};
 
 const SAND: [Rgb; 4] = [
     [0.91, 0.78, 0.58],
@@ -26,105 +26,13 @@ const LEAF: Rgb = [0.32, 0.50, 0.24];
 const DOME: Rgb = [0.92, 0.85, 0.72];
 
 #[derive(Default)]
-struct Shape {
-    pos: Vec<[f32; 3]>,
-    normal: Vec<[f32; 3]>,
-    uv: Vec<[f32; 2]>,
-    colour: Vec<[f32; 4]>,
-    index: Vec<u32>,
-}
-
-impl Shape {
-    fn face(&mut self, corners: &[Vec3], colour: Rgb) {
-        let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or_zero();
-        let right = if n.y.abs() > 0.99 { Vec3::X } else { Vec3::Y.cross(n).normalize() };
-        let down = right.cross(n);
-        let first = self.pos.len() as u32;
-        let c = Color::srgb_from_array(colour).to_linear();
-        for p in corners {
-            self.pos.push((*p).into());
-            self.normal.push(n.into());
-            self.uv.push([p.dot(right), p.dot(down)]);
-            self.colour.push([c.red, c.green, c.blue, 1.0]);
-        }
-        for k in 2..corners.len() as u32 {
-            self.index.extend([first, first + k - 1, first + k]);
-        }
-    }
-
-    fn cuboid(&mut self, min: Vec3, max: Vec3, colour: Rgb) {
-        let p = |x: u8, y: u8, z: u8| {
-            let pick = |k: u8, a: f32, b: f32| if k == 1 { b } else { a };
-            Vec3::new(pick(x, min.x, max.x), pick(y, min.y, max.y), pick(z, min.z, max.z))
-        };
-        self.face(&[p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], colour);
-        self.face(&[p(1, 0, 0), p(0, 0, 0), p(0, 1, 0), p(1, 1, 0)], colour);
-        self.face(&[p(1, 0, 1), p(1, 0, 0), p(1, 1, 0), p(1, 1, 1)], colour);
-        self.face(&[p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)], colour);
-        self.face(&[p(0, 1, 1), p(1, 1, 1), p(1, 1, 0), p(0, 1, 0)], colour);
-        self.face(&[p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)], colour);
-    }
-
-    fn block(&mut self, c: Vec3, size: Vec3, colour: Rgb) {
-        self.cuboid(c - size / 2.0, c + size / 2.0, colour);
-    }
-
-    fn turned(&mut self, c: Vec3, sides: u32, profile: &[(f32, f32)], colour: Rgb) {
-        let p = |k: u32, (r, y): (f32, f32)| {
-            let a = k as f32 / sides as f32 * TAU;
-            c + Vec3::new(a.cos() * r, y, -a.sin() * r)
-        };
-        for ring in profile.windows(2) {
-            for k in 0..sides {
-                let quad = [p(k, ring[0]), p(k + 1, ring[0]), p(k + 1, ring[1]), p(k, ring[1])];
-                if ring[0].0 < 0.001 {
-                    self.face(&quad[1..], colour);
-                } else if ring[1].0 < 0.001 {
-                    self.face(&quad[..3], colour);
-                } else {
-                    self.face(&quad, colour);
-                }
-            }
-        }
-    }
-
-    fn mesh(self) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normal)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colour)
-            .with_inserted_indices(Indices::U32(self.index))
-    }
-}
-
-#[derive(Default)]
 struct Dust {
     stucco: Shape,
     stone: Shape,
     planks: Shape,
 }
 
-struct Front {
-    from: Vec3,
-    along: Vec3,
-    out: Vec3,
-    top: f32,
-}
-
 impl Dust {
-    fn on(&mut self, f: &Front, u: f32, y: f32, size: [f32; 3], colour: Rgb) {
-        let c = f.from + f.along * u + Vec3::Y * y;
-        let size = f.along.abs() * size[0] + Vec3::Y * size[1] + f.out.abs() * size[2];
-        self.stucco.block(c, size, colour);
-    }
-
-    fn both(&mut self, corners: &[Vec3], colour: Rgb) {
-        self.stucco.face(corners, colour);
-        let back: Vec<Vec3> = corners.iter().rev().copied().collect();
-        self.stucco.face(&back, colour);
-    }
-
     fn building(&mut self, min: Vec3, max: Vec3, tone: usize, seed: usize) {
         self.stucco.cuboid(min, max, SAND[tone]);
         let (w, d) = (max.x - min.x, max.z - min.z);
@@ -150,10 +58,10 @@ impl Dust {
             if (from * out.abs()).abs().max_element() > HALF - 1.0 {
                 continue;
             }
-            let f = Front { from: from.with_y(min.y), along, out, top: max.y - min.y };
+            let f = Front { from: from.with_y(min.y), along, out, len, top: max.y - min.y };
             // Sandstone plinth and upper cornice trim.
-            self.on(&f, len / 2.0, 0.45, [len, 0.9, 0.14], STONE);
-            self.on(&f, len / 2.0, f.top - 0.15, [len, 0.28, 0.20], TRIM);
+            self.stucco.on(&f, len / 2.0, 0.45, [len, 0.9, 0.14], STONE);
+            self.stucco.on(&f, len / 2.0, f.top - 0.15, [len, 0.28, 0.20], TRIM);
             // Protruding wooden roof beams below the parapet.
             let beams = (len / 2.2) as usize;
             for b in 0..beams {
@@ -169,12 +77,12 @@ impl Dust {
                 let u = len * (c_idx as f32 + 0.5) / cols as f32;
                 let wy = f.top - 2.1;
                 if wy > 3.6 {
-                    self.on(&f, u, wy, [1.1, 1.5, 0.12], TRIM);
-                    self.on(&f, u, wy, [0.82, 1.25, 0.16], DARK);
-                    self.on(&f, u, wy - 0.78, [1.25, 0.14, 0.34], STONE);
+                    self.stucco.on(&f, u, wy, [1.1, 1.5, 0.12], TRIM);
+                    self.stucco.on(&f, u, wy, [0.82, 1.25, 0.16], DARK);
+                    self.stucco.on(&f, u, wy - 0.78, [1.25, 0.14, 0.34], STONE);
                     if (c_idx + seed).is_multiple_of(2) {
                         for side in [-1.0, 1.0] {
-                            self.on(&f, u + side * 0.68, wy, [0.36, 1.3, 0.16], shutter);
+                            self.stucco.on(&f, u + side * 0.68, wy, [0.36, 1.3, 0.16], shutter);
                         }
                     }
                 }
@@ -194,9 +102,9 @@ impl Dust {
         for k in 0..STEPS {
             let ((u0, y0), (u1, y1)) = (at(k), at(k + 1));
             let under = [point(u0, y0, deep[0]), point(u1, y1, deep[0]), point(u1, y1, deep[1]), point(u0, y0, deep[1])];
-            self.both(&under, STONE);
+            self.stucco.both(&under, STONE);
             for v in deep {
-                self.both(&[point(u0, y0, v), point(u1, y1, v), point(u1, top, v), point(u0, top, v)], TRIM);
+                self.stucco.both(&[point(u0, y0, v), point(u1, y1, v), point(u1, top, v), point(u0, top, v)], TRIM);
             }
         }
     }
@@ -285,8 +193,8 @@ impl Dust {
             let base = trunk_top;
             let mid = trunk_top + dir * 1.45 + Vec3::Y * 0.55;
             let tip = trunk_top + dir * 2.85 - Vec3::Y * 0.35;
-            self.both(&[base - side * 0.12, base + side * 0.12, mid + side * 0.42, mid - side * 0.42], shade);
-            self.both(&[mid - side * 0.42, mid + side * 0.42, tip], shade);
+            self.stucco.both(&[base - side * 0.12, base + side * 0.12, mid + side * 0.42, mid - side * 0.42], shade);
+            self.stucco.both(&[mid - side * 0.42, mid + side * 0.42, tip], shade);
         }
     }
 
@@ -334,10 +242,6 @@ impl Dust {
         }
     }
 }
-
-type Paint = fn(usize, usize) -> u8;
-
-const SIDE: usize = 64;
 
 fn grain(x: usize, y: usize) -> usize {
     (x * 7 + y * 13 + x * y * 3) % 13
@@ -397,22 +301,7 @@ pub fn setup(
         d.dome(at, r);
     }
 
-    let parts: [(Shape, Paint, f32); 3] = [
-        (d.stucco, stucco, 2.4),
-        (d.stone, masonry, 1.8),
-        (d.planks, planks, 1.4),
-    ];
-    for (shape, paint, size) in parts {
-        cmd.spawn((
-            ChildOf(root),
-            Mesh3d(meshes.add(shape.mesh())),
-            MeshMaterial3d(mats.add(StandardMaterial {
-                base_color_texture: Some(images.add(crate::view::texture(SIDE, paint))),
-                uv_transform: Affine2::from_scale(Vec2::splat(1.0 / size)),
-                perceptual_roughness: 0.94,
-                reflectance: 0.16,
-                ..default()
-            })),
-        ));
-    }
+    let skin = |paint: mesh::Paint, metres| Skin { paint, metres, roughness: 0.94, reflectance: 0.16 };
+    let parts = [(d.stucco, skin(stucco, 2.4)), (d.stone, skin(masonry, 1.8)), (d.planks, skin(planks, 1.4))];
+    mesh::spawn(cmd, meshes, mats, images, root, parts);
 }

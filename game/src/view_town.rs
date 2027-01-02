@@ -1,11 +1,11 @@
 //! Draws the town. Everything is merged into one mesh per texture, so that phones get few draw calls.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
-use bevy::{asset::RenderAssetUsages, math::Affine2, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology};
+use bevy::prelude::*;
 use sim::town::{self, CEILING, DECK, HOME, HOME_WALLS, Stuff};
 
-type Rgb = [f32; 3];
+use crate::mesh::{self, Front, Rgb, SIDE, Shape, Skin};
 
 const WALLS: [Rgb; 6] =
     [[0.93, 0.74, 0.46], [0.88, 0.56, 0.42], [0.95, 0.85, 0.66], [0.83, 0.47, 0.36], [0.90, 0.68, 0.54], [0.86, 0.79, 0.69]];
@@ -21,82 +21,6 @@ const LEAF: Rgb = [0.42, 0.48, 0.28];
 const POT: Rgb = [0.74, 0.40, 0.26];
 const WATER: Rgb = [0.30, 0.56, 0.62];
 
-#[derive(Default)]
-struct Shape {
-    pos: Vec<[f32; 3]>,
-    normal: Vec<[f32; 3]>,
-    uv: Vec<[f32; 2]>,
-    colour: Vec<[f32; 4]>,
-    index: Vec<u32>,
-}
-
-impl Shape {
-    /// A flat polygon, its corners counter-clockwise as seen from the front. The texture lies on
-    /// it in metres, upright.
-    fn face(&mut self, corners: &[Vec3], colour: Rgb) {
-        let n = (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or_zero();
-        let right = if n.y.abs() > 0.99 { Vec3::X } else { Vec3::Y.cross(n).normalize() };
-        let down = right.cross(n);
-        let first = self.pos.len() as u32;
-        let c = Color::srgb_from_array(colour).to_linear();
-        for p in corners {
-            self.pos.push((*p).into());
-            self.normal.push(n.into());
-            self.uv.push([p.dot(right), p.dot(down)]);
-            self.colour.push([c.red, c.green, c.blue, 1.0]);
-        }
-        for k in 2..corners.len() as u32 {
-            self.index.extend([first, first + k - 1, first + k]);
-        }
-    }
-
-    fn cuboid(&mut self, min: Vec3, max: Vec3, colour: Rgb) {
-        let p = |x: u8, y: u8, z: u8| {
-            let pick = |k: u8, a: f32, b: f32| if k == 1 { b } else { a };
-            Vec3::new(pick(x, min.x, max.x), pick(y, min.y, max.y), pick(z, min.z, max.z))
-        };
-        self.face(&[p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)], colour);
-        self.face(&[p(1, 0, 0), p(0, 0, 0), p(0, 1, 0), p(1, 1, 0)], colour);
-        self.face(&[p(1, 0, 1), p(1, 0, 0), p(1, 1, 0), p(1, 1, 1)], colour);
-        self.face(&[p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)], colour);
-        self.face(&[p(0, 1, 1), p(1, 1, 1), p(1, 1, 0), p(0, 1, 0)], colour);
-        self.face(&[p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)], colour);
-    }
-
-    fn block(&mut self, c: Vec3, size: Vec3, colour: Rgb) {
-        self.cuboid(c - size / 2.0, c + size / 2.0, colour);
-    }
-
-    /// A round body around an upright axis, by radius and height from the bottom up.
-    fn turned(&mut self, c: Vec3, sides: u32, profile: &[(f32, f32)], colour: Rgb) {
-        let p = |k: u32, (r, y): (f32, f32)| {
-            let a = k as f32 / sides as f32 * TAU;
-            c + Vec3::new(a.cos() * r, y, -a.sin() * r)
-        };
-        for ring in profile.windows(2) {
-            for k in 0..sides {
-                let quad = [p(k, ring[0]), p(k + 1, ring[0]), p(k + 1, ring[1]), p(k, ring[1])];
-                if ring[0].0 < 0.001 {
-                    self.face(&quad[1..], colour);
-                } else if ring[1].0 < 0.001 {
-                    self.face(&quad[..3], colour);
-                } else {
-                    self.face(&quad, colour);
-                }
-            }
-        }
-    }
-
-    fn mesh(self) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normal)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colour)
-            .with_inserted_indices(Indices::U32(self.index))
-    }
-}
-
 /// One shape for each texture.
 #[derive(Default)]
 struct Town {
@@ -108,44 +32,28 @@ struct Town {
     tiles: Shape,
 }
 
-/// Places on the wall of a house: `at` walks along it, `out` points away from it.
-struct Front {
-    from: Vec3,
-    along: Vec3,
-    out: Vec3,
-    len: f32,
-    top: f32,
-}
-
 impl Town {
-    /// A box on a wall, `u` metres along it with its middle `y` above the ground.
-    fn on(&mut self, f: &Front, u: f32, y: f32, size: [f32; 3], colour: Rgb) {
-        let c = f.from + f.along * u + Vec3::Y * y;
-        let size = f.along.abs() * size[0] + Vec3::Y * size[1] + f.out.abs() * size[2];
-        self.plain.block(c, size, colour);
-    }
-
     fn window(&mut self, f: &Front, u: f32, y: f32, shutter: Rgb) {
-        self.on(f, u, y, [1.0, 1.5, 0.10], TRIM);
-        self.on(f, u, y, [0.8, 1.3, 0.14], DARK);
+        self.plain.on(f, u, y, [1.0, 1.5, 0.10], TRIM);
+        self.plain.on(f, u, y, [0.8, 1.3, 0.14], DARK);
         for side in [-1.0, 1.0] {
-            self.on(f, u + side * 0.72, y, [0.46, 1.4, 0.16], shutter);
+            self.plain.on(f, u + side * 0.72, y, [0.46, 1.4, 0.16], shutter);
         }
-        self.on(f, u, y - 0.82, [1.2, 0.12, 0.36], STONE);
+        self.plain.on(f, u, y - 0.82, [1.2, 0.12, 0.36], STONE);
     }
 
     fn house_front(&mut self, f: &Front, seed: usize) {
         let shutter = SHUTTERS[seed % SHUTTERS.len()];
         // A stone foot and a ledge under the roof.
-        self.on(f, f.len / 2.0, 0.3, [f.len, 0.6, 0.12], STONE);
-        self.on(f, f.len / 2.0, f.top - 0.15, [f.len, 0.3, 0.16], TRIM);
+        self.plain.on(f, f.len / 2.0, 0.3, [f.len, 0.6, 0.12], STONE);
+        self.plain.on(f, f.len / 2.0, f.top - 0.15, [f.len, 0.3, 0.16], TRIM);
         let columns = (f.len / 3.2) as usize;
         for k in 0..columns {
             let u = f.len * (k as f32 + 0.5) / columns as f32;
             let door = columns > 1 && k == seed % columns;
             if door {
-                self.on(f, u, 1.2, [1.5, 2.4, 0.14], STONE);
-                self.on(f, u, 1.1, [1.15, 2.2, 0.20], shutter);
+                self.plain.on(f, u, 1.2, [1.5, 2.4, 0.14], STONE);
+                self.plain.on(f, u, 1.1, [1.15, 2.2, 0.20], shutter);
             } else {
                 self.window(f, u, 1.9, shutter);
             }
@@ -153,8 +61,8 @@ impl Town {
                 self.window(f, u, 4.3, shutter);
                 // Flowers on some of the sills.
                 if (k * 7 + seed * 3).is_multiple_of(4) {
-                    self.on(f, u, 3.62, [1.0, 0.2, 0.46], POT);
-                    self.on(f, u, 3.80, [1.05, 0.24, 0.40], FRUIT[(k + seed) % 2]);
+                    self.plain.on(f, u, 3.62, [1.0, 0.2, 0.46], POT);
+                    self.plain.on(f, u, 3.80, [1.05, 0.24, 0.40], FRUIT[(k + seed) % 2]);
                 }
             }
         }
@@ -181,13 +89,13 @@ impl Town {
             let f = Front { from: from.with_y(min.y), along, out, len, top: max.y - min.y };
             if tower {
                 for y in [4.0, 7.0] {
-                    self.on(&f, len / 2.0, y, [0.5, 1.2, 0.1], DARK);
+                    self.plain.on(&f, len / 2.0, y, [0.5, 1.2, 0.1], DARK);
                 }
                 for y in [2.8, 8.6, f.top - 0.1] {
-                    self.on(&f, len / 2.0, y, [len + 0.3, 0.25, 0.3], TRIM);
+                    self.plain.on(&f, len / 2.0, y, [len + 0.3, 0.25, 0.3], TRIM);
                 }
-                self.on(&f, len / 2.0, 10.6, [1.9, 2.7, 0.1], DARK);
-                self.on(&f, len / 2.0, 9.4, [2.3, 0.3, 0.3], TRIM);
+                self.plain.on(&f, len / 2.0, 10.6, [1.9, 2.7, 0.1], DARK);
+                self.plain.on(&f, len / 2.0, 9.4, [2.3, 0.3, 0.3], TRIM);
             } else if colour == 5 {
                 // The chapel stands on the deck: a door with a window above.
                 for (y, size, colour) in [
@@ -196,7 +104,7 @@ impl Town {
                     (3.9, [1.1, 1.1, 0.14], TRIM),
                     (3.9, [0.8, 0.8, 0.2], [0.25, 0.35, 0.50]),
                 ] {
-                    self.on(&f, len / 2.0, DECK + y, size, colour);
+                    self.plain.on(&f, len / 2.0, DECK + y, size, colour);
                 }
             } else {
                 self.house_front(&f, seed + k);
@@ -243,9 +151,9 @@ impl Town {
         for k in 0..STEPS {
             let ((u0, y0), (u1, y1)) = (at(k), at(k + 1));
             let under = [point(u0, y0, deep[0]), point(u1, y1, deep[0]), point(u1, y1, deep[1]), point(u0, y0, deep[1])];
-            self.both(&under, STONE);
+            self.plain.both(&under, STONE);
             for v in deep {
-                self.both(&[point(u0, y0, v), point(u1, y1, v), point(u1, top, v), point(u0, top, v)], STONE);
+                self.plain.both(&[point(u0, y0, v), point(u1, y1, v), point(u1, top, v), point(u0, top, v)], STONE);
             }
         }
     }
@@ -267,13 +175,6 @@ impl Town {
                 bar(u, sill - 0.05, w + 0.28, 0.14);
             }
         }
-    }
-
-    /// A thin sheet that shows from either side.
-    fn both(&mut self, corners: &[Vec3], colour: Rgb) {
-        self.plain.face(corners, colour);
-        let back: Vec<Vec3> = corners.iter().rev().copied().collect();
-        self.plain.face(&back, colour);
     }
 
     fn stall(&mut self, min: Vec3, max: Vec3, colour: Rgb, seed: usize) {
@@ -302,9 +203,9 @@ impl Town {
             for side in [-1.0, 1.0] {
                 let edge = across * (side * (w + 0.55));
                 let ridge = Vec3::Y * 0.55;
-                self.both(&[low + u(k) + edge, low + u(k + 1) + edge, low + u(k + 1) + ridge, low + u(k) + ridge], colour);
+                self.plain.both(&[low + u(k) + edge, low + u(k + 1) + edge, low + u(k + 1) + ridge, low + u(k) + ridge], colour);
                 let hem = Vec3::Y * 0.22;
-                self.both(&[low + u(k) + edge - hem, low + u(k + 1) + edge - hem, low + u(k + 1) + edge, low + u(k) + edge], colour);
+                self.plain.both(&[low + u(k) + edge - hem, low + u(k + 1) + edge - hem, low + u(k + 1) + edge, low + u(k) + edge], colour);
             }
         }
     }
@@ -393,11 +294,6 @@ impl Town {
     }
 }
 
-/// Brightness of a texture at a place from 0 to 1, by row and column.
-type Paint = fn(usize, usize) -> u8;
-
-const SIDE: usize = 64;
-
 fn grain(x: usize, y: usize) -> usize {
     (x * 7 + y * 13 + x * y * 3) % 11
 }
@@ -463,19 +359,7 @@ pub fn setup(
         t.washing(from.into(), to.into(), k);
     }
 
-    // Each texture with the metres it covers.
-    let parts: [(Shape, Paint, f32); 3] = [(t.plain, plaster, 2.0), (t.stone, blocks, 1.6), (t.tiles, roof_tiles, 1.1)];
-    for (shape, paint, size) in parts {
-        cmd.spawn((
-            ChildOf(root),
-            Mesh3d(meshes.add(shape.mesh())),
-            MeshMaterial3d(mats.add(StandardMaterial {
-                base_color_texture: Some(images.add(crate::view::texture(SIDE, paint))),
-                uv_transform: Affine2::from_scale(Vec2::splat(1.0 / size)),
-                perceptual_roughness: 0.93,
-                reflectance: 0.18,
-                ..default()
-            })),
-        ));
-    }
+    let skin = |paint: mesh::Paint, metres| Skin { paint, metres, roughness: 0.93, reflectance: 0.18 };
+    let parts = [(t.plain, skin(plaster, 2.0)), (t.stone, skin(blocks, 1.6)), (t.tiles, skin(roof_tiles, 1.1))];
+    mesh::spawn(cmd, meshes, mats, images, root, parts);
 }
