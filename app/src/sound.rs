@@ -139,43 +139,30 @@ impl Synth {
     }
 }
 
-/// Play sounds that belong together from one place.
-pub fn play(sounds: &[Sound], place: Place) {
-    SYNTH.with_borrow(|s| {
-        if let Some(s) = s.as_ref().filter(|s| s.on) {
-            let _ = s.play(sounds, place);
-        }
-    });
-}
+/// The page's speakers, for [`ears::sound`].
+pub struct Page;
 
-/// Let the announcer speak, in `wait` seconds or once the last line is over.
-pub fn say(line: Line, wait: f32) {
-    SYNTH.with_borrow_mut(|s| {
-        if let Some(s) = s.as_mut().filter(|s| s.on) {
-            let _ = s.say(line, wait);
-        }
-    });
-}
-
-/// A tone sliding between two pitches.
-pub fn tone(from: f32, to: f32, len: f32, vol: f32, wave: Wave, place: Place) {
-    play(&[ears::tone(from, to, len, vol, wave)], place);
-}
-
-pub fn noise(freq: f32, len: f32, vol: f32, place: Place, filter: Filter) {
-    play(&[ears::noise(freq, len, vol, filter)], place);
-}
-
-/// Notes one after another, `gap` milliseconds apart.
-pub fn chime(notes: &[f32], gap: u64, len: f32, vol: f32) {
-    for (i, &f) in notes.iter().enumerate() {
-        set_timeout(move || tone(f, f, len, vol, Wave::Triangle, HEAD), Duration::from_millis(i as u64 * gap));
+impl ears::Synth for Page {
+    /// Play sounds that belong together from one place.
+    fn play(&self, sounds: &[Sound], place: Place) {
+        SYNTH.with_borrow(|s| {
+            if let Some(s) = s.as_ref().filter(|s| s.on) {
+                let _ = s.play(sounds, place);
+            }
+        });
     }
-}
 
-/// The magazine going out and in.
-pub fn reload() {
-    for (ms, freq, len, vol) in [(120, 3500.0, 0.05, 0.25), (780, 2500.0, 0.07, 0.35)] {
-        set_timeout(move || noise(freq, len, vol, HEAD, Filter::High), Duration::from_millis(ms));
+    fn play_later(&self, delay: f32, sounds: &[Sound], place: Place) {
+        let sounds = sounds.to_vec();
+        set_timeout(move || Page.play(&sounds, place), Duration::from_secs_f32(delay));
+    }
+
+    /// Let the announcer speak, in `wait` seconds or once the last line is over.
+    fn say(&self, line: Line, wait: f32) {
+        SYNTH.with_borrow_mut(|s| {
+            if let Some(s) = s.as_mut().filter(|s| s.on) {
+                let _ = s.say(line, wait);
+            }
+        });
     }
 }

@@ -2,7 +2,7 @@
 
 use sim::{Event, Vec3, io::GUNS, raid::TEAM};
 
-use crate::{Mode, with};
+use crate::{Heard, Mode, with};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Wave {
@@ -186,6 +186,119 @@ pub fn announce(e: &Event) -> Option<(Line, f32)> {
     })
 }
 
+/// Plays sounds. The page and the desktop app each have one; what to play is decided here.
+pub trait Synth {
+    fn play(&self, sounds: &[Sound], place: Place);
+    fn play_later(&self, delay: f32, sounds: &[Sound], place: Place);
+    fn say(&self, line: Line, wait: f32);
+
+    /// A tone sliding between two pitches.
+    fn tone(&self, from: f32, to: f32, len: f32, vol: f32, wave: Wave, place: Place) {
+        self.play(&[tone(from, to, len, vol, wave)], place);
+    }
+
+    fn noise(&self, freq: f32, len: f32, vol: f32, place: Place, filter: Filter) {
+        self.play(&[noise(freq, len, vol, filter)], place);
+    }
+
+    /// Notes one after another, `gap` seconds apart.
+    fn chime(&self, notes: &[f32], gap: f32, len: f32, vol: f32) {
+        for (i, &f) in notes.iter().enumerate() {
+            self.play_later(i as f32 * gap, &[tone(f, f, len, vol, Wave::Triangle)], HEAD);
+        }
+    }
+}
+
+/// Gunshots heard in this frame. Twelve fighters are loud: a few shots per frame are plenty.
+#[derive(Default)]
+pub struct Shots {
+    own: u32,
+    others: u32,
+}
+
+/// Plays what the player hears of one event, and what the announcer says about it. `looping`
+/// is true in the time loop, whose shots sound like blasters.
+pub fn sound(synth: &impl Synth, heard: &Heard, looping: bool, shots: &mut Shots) {
+    let Heard { ref event, place, dist, .. } = *heard;
+    let vol = near(dist);
+    if let Some((line, wait)) = announce(event) {
+        synth.say(line, wait);
+    }
+    match *event {
+        Event::Shot { gun, ghost: true, .. } if !looping => {
+            shots.others += 1;
+            if shots.others <= 3 {
+                synth.play(&shot(gun, Some(dist)), place);
+            }
+        }
+        Event::Shot { gun, ghost: false, .. } if !looping => {
+            shots.own += 1;
+            if shots.own == 1 {
+                synth.play(&shot(gun, None), HEAD);
+            }
+        }
+        Event::Shot { ghost: true, .. } => {
+            synth.noise(1500.0, 0.09, 0.16 * vol, place, Filter::Low);
+            synth.tone(300.0, 90.0, 0.08, 0.08 * vol, Wave::Triangle, place);
+        }
+        Event::Shot { ghost: false, .. } => {
+            synth.noise(2600.0, 0.12, 0.5, HEAD, Filter::Low);
+            synth.tone(210.0, 55.0, 0.11, 0.4, Wave::Saw, HEAD);
+        }
+        Event::Slash { ghost, .. } => {
+            let (vol, place) = if ghost { (0.5 * vol * vol, place) } else { (0.3, HEAD) };
+            synth.noise(2400.0, 0.13, vol, place, Filter::High);
+        }
+        Event::Swap => synth.noise(3000.0, 0.05, 0.2, HEAD, Filter::High),
+        Event::Hit { ghost: false, .. } => synth.tone(1250.0, 900.0, 0.05, 0.14, Wave::Square, HEAD),
+        Event::Blocked { ghost: false, .. } => synth.tone(2300.0, 1500.0, 0.12, 0.13, Wave::Triangle, HEAD),
+        Event::Kill { .. } => {
+            synth.noise(700.0, 0.4, 0.55 * vol, place, Filter::Low);
+            synth.tone(520.0, 60.0, 0.32, 0.25 * vol, Wave::Saw, place);
+        }
+        Event::EnemyShot { .. } => synth.tone(620.0, 260.0, 0.16, 0.11 * vol, Wave::Saw, place),
+        Event::Hurt { .. } => {
+            synth.noise(420.0, 0.2, 0.6, HEAD, Filter::Low);
+            synth.tone(150.0, 60.0, 0.2, 0.4, Wave::Sine, HEAD);
+        }
+        Event::Latched { .. } => synth.tone(90.0, 700.0, 0.5, 0.3, Wave::Saw, place),
+        Event::Reload => {
+            synth.play_later(0.12, &[noise(3500.0, 0.05, 0.25, Filter::High)], HEAD);
+            synth.play_later(0.78, &[noise(2500.0, 0.07, 0.35, Filter::High)], HEAD);
+        }
+        Event::Jump => synth.tone(180.0, 320.0, 0.1, 0.07, Wave::Sine, HEAD),
+        Event::Step { who, at, loud } => {
+            if let Some(sounds) = step(who, at, loud, dist) {
+                synth.play(&sounds, place);
+            }
+        }
+        Event::LoopEnd(_) => {
+            synth.tone(70.0, 1300.0, 1.3, 0.22, Wave::Saw, HEAD);
+            synth.noise(1800.0, 1.3, 0.16, HEAD, Filter::Band);
+        }
+        Event::LoopStart | Event::Spawned | Event::RoundStart => {
+            synth.tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, HEAD);
+        }
+        Event::WaveClear => synth.chime(&[523.0, 659.0, 784.0, 1046.0], 0.11, 0.3, 0.2),
+        Event::Failed => synth.tone(300.0, 60.0, 0.9, 0.3, Wave::Saw, HEAD),
+        Event::Won => synth.chime(&[523.0, 659.0, 784.0, 1046.0, 1318.0], 0.14, 0.5, 0.22),
+        Event::LevelUp { .. } => synth.chime(&[392.0, 523.0, 659.0, 784.0], 0.07, 0.22, 0.2),
+        Event::Died { .. } => synth.tone(300.0, 50.0, 0.8, 0.35, Wave::Saw, HEAD),
+        Event::Orb => synth.tone(900.0, 1500.0, 0.07, 0.1, Wave::Triangle, HEAD),
+        Event::Beep { .. } => synth.tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, place),
+        Event::Planted { .. } => synth.chime(&[988.0, 988.0, 1318.0], 0.13, 0.12, 0.2),
+        Event::Defused { .. } => synth.tone(1318.0, 660.0, 0.3, 0.2, Wave::Triangle, HEAD),
+        Event::Exploded { .. } => {
+            let vol = vol.max(0.4);
+            synth.noise(260.0, 1.0, 0.9 * vol, place, Filter::Low);
+            synth.tone(110.0, 28.0, 0.9, 0.7 * vol, Wave::Sine, place);
+        }
+        Event::RoundOver { won: true } => synth.chime(&[523.0, 659.0, 784.0], 0.11, 0.3, 0.2),
+        Event::RoundOver { won: false } => synth.chime(&[392.0, 330.0, 262.0], 0.14, 0.3, 0.2),
+        Event::Hit { .. } | Event::Blocked { .. } | Event::Frag { .. } | Event::Go | Event::MatchOver => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +335,36 @@ mod tests {
         assert_eq!(through(0.0), (1.0, None));
         let (half, all) = (through(0.5), through(1.0));
         assert!(half.0 > all.0 && half.1 > all.1 && all.1 == Some(700.0));
+    }
+
+    /// Counts what would be played.
+    #[derive(Default)]
+    struct Count(std::cell::Cell<usize>);
+
+    impl Synth for Count {
+        fn play(&self, _: &[Sound], _: Place) {
+            self.0.set(self.0.get() + 1);
+        }
+        fn play_later(&self, _: f32, sounds: &[Sound], place: Place) {
+            self.play(sounds, place);
+        }
+        fn say(&self, _: Line, _: f32) {}
+    }
+
+    #[test]
+    fn a_frame_plays_only_a_few_gunshots() {
+        let shot = |ghost| Heard {
+            event: Event::Shot { from: Vec3::ZERO, to: Vec3::X, gun: 2, ghost },
+            place: HEAD,
+            bearing: 0.0,
+            dist: 5.0,
+        };
+        for (looping, heard) in [(false, 1 + 3), (true, 2 * (2 + 5))] {
+            let (synth, mut shots) = (Count::default(), Shots::default());
+            for ghost in [false, false, true, true, true, true, true] {
+                sound(&synth, &shot(ghost), looping, &mut shots);
+            }
+            assert_eq!(synth.0.get(), heard, "looping: {looping}");
+        }
     }
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use game::{
     Heard, Mode,
-    ears::{self, Filter, HEAD, Place, Wave},
+    ears::{self, Filter, HEAD, Shots, Synth as _, Wave},
     status,
 };
 use leptos::prelude::*;
@@ -17,7 +17,7 @@ use crate::{
     controls::Controls,
     hud::{self, News},
     js,
-    sound::{self, noise, tone},
+    sound::Page,
     state::{App, Menu},
     store,
 };
@@ -39,8 +39,6 @@ pub struct Live {
     banner: (String, String, f64),
     beat: Option<u32>,
     news: u32,
-    own_shots: u32,
-    bot_shots: u32,
     last_frame: f64,
     frames: u32,
     slow_frames: u32,
@@ -55,8 +53,6 @@ impl Live {
             banner: Default::default(),
             beat: None,
             news: 0,
-            own_shots: 0,
-            bot_shots: 0,
             last_frame: 0.0,
             frames: 0,
             slow_frames: 0,
@@ -113,13 +109,14 @@ pub fn start(app: App) {
 fn frame(app: App) {
     request_animation_frame(move || frame(app));
     let slow = app.live.try_update_value(|l| {
-        (l.own_shots, l.bot_shots) = (0, 0);
         l.too_slow(js::now(), app.running.get_untracked()).then(|| l.scale())
     });
     if let Some(Some(scale)) = slow {
         app.scale.set(scale);
     }
+    let mut shots = Shots::default();
     for h in game::with(|g| std::mem::take(&mut g.heard)) {
+        ears::sound(&Page, &h, app.mode.get_untracked() == Mode::Loop, &mut shots);
         happen(app, h);
     }
     if !app.running.get_untracked() {
@@ -219,15 +216,15 @@ fn rhythm(app: App, t: f32, limit: f32) {
     }
     let strong = !late || beat.is_multiple_of(2);
     if strong {
-        tone(120.0, 42.0, 0.16, 0.32, Wave::Sine, HEAD);
+        Page.tone(120.0, 42.0, 0.16, 0.32, Wave::Sine, HEAD);
     } else {
-        noise(6000.0, 0.04, 0.1, HEAD, Filter::High);
+        Page.noise(6000.0, 0.04, 0.1, HEAD, Filter::High);
     }
     if !late {
         let bass = [55.0, 55.0, 65.4, 49.0][(beat / 4 % 4) as usize];
-        tone(bass, 50.0, 0.22, 0.12, Wave::Triangle, HEAD);
+        Page.tone(bass, 50.0, 0.22, 0.12, Wave::Triangle, HEAD);
     } else if strong {
-        tone(980.0, 980.0, 0.05, 0.12, Wave::Square, HEAD);
+        Page.tone(980.0, 980.0, 0.05, 0.12, Wave::Square, HEAD);
     }
 }
 
@@ -248,21 +245,7 @@ fn news(app: App, text: String, mine: bool) {
     set_timeout(move || app.hud.feed.update(|f| f.retain(|n| n.id != id)), Duration::from_millis(ms));
 }
 
-/// A shot by the player if `dist` is `None`.
-fn gunshot(app: App, gun: usize, dist: Option<f32>, place: Place) {
-    // Twelve fighters are loud: a few shots per frame are plenty.
-    let heard = app.live.try_update_value(|l| {
-        let (count, most) = if dist.is_some() { (&mut l.bot_shots, 3) } else { (&mut l.own_shots, 1) };
-        *count += 1;
-        *count <= most
-    });
-    if heard == Some(true) {
-        sound::play(&ears::shot(gun, dist), place);
-    }
-}
-
 fn level_up(app: App, level: u32) {
-    sound::chime(&[392.0, 523.0, 659.0, 784.0], 70, 0.22, 0.2);
     app.live.update_value(|l| l.banner(format!("Level {level}"), status::level_up(level), 2600.0));
     js::vibrate(40);
     app.save_arena();
@@ -271,69 +254,19 @@ fn level_up(app: App, level: u32) {
 fn round_over(app: App, won: bool) {
     let small = game::with(|g| status::round_end(&g.raid, won));
     app.live.update_value(|l| l.banner(if won { "Round won" } else { "Round lost" }, small, 4000.0));
-    if won {
-        sound::chime(&[523.0, 659.0, 784.0], 110, 0.3, 0.2);
-    } else {
-        sound::chime(&[392.0, 330.0, 262.0], 140, 0.3, 0.2);
-    }
 }
 
-fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
-    let vol = ears::near(dist);
-    if let Some((line, wait)) = ears::announce(&event) {
-        sound::say(line, wait);
-    }
+/// What an event does to the HUD and the menus. [`ears::sound`] plays what it sounds like.
+fn happen(app: App, Heard { event, bearing, .. }: Heard) {
     match event {
-        Event::Shot { gun, ghost, .. } if app.mode.get_untracked() != Mode::Loop => {
-            if ghost { gunshot(app, gun, Some(dist), place) } else { gunshot(app, gun, None, HEAD) }
-        }
-        Event::Shot { ghost: true, .. } => {
-            noise(1500.0, 0.09, 0.16 * vol, place, Filter::Low);
-            tone(300.0, 90.0, 0.08, 0.08 * vol, Wave::Triangle, place);
-        }
-        Event::Shot { ghost: false, .. } => {
-            noise(2600.0, 0.12, 0.5, HEAD, Filter::Low);
-            tone(210.0, 55.0, 0.11, 0.4, Wave::Saw, HEAD);
-        }
-        Event::Slash { ghost, .. } => {
-            let (vol, place) = if ghost { (0.5 * vol * vol, place) } else { (0.3, HEAD) };
-            noise(2400.0, 0.13, vol, place, Filter::High);
-        }
-        Event::Swap => noise(3000.0, 0.05, 0.2, HEAD, Filter::High),
-        Event::Hit { ghost: false, .. } => {
-            hud::hit_mark(false);
-            tone(1250.0, 900.0, 0.05, 0.14, Wave::Square, HEAD);
-        }
-        Event::Blocked { ghost: false, .. } => tone(2300.0, 1500.0, 0.12, 0.13, Wave::Triangle, HEAD),
-        Event::Hit { .. } | Event::Blocked { .. } => {}
-        Event::Kill { ghost, .. } => {
-            if !ghost {
-                hud::hit_mark(true);
-            }
-            noise(700.0, 0.4, 0.55 * vol, place, Filter::Low);
-            tone(520.0, 60.0, 0.32, 0.25 * vol, Wave::Saw, place);
-        }
-        Event::EnemyShot { .. } => tone(620.0, 260.0, 0.16, 0.11 * vol, Wave::Saw, place),
-        Event::Hurt { .. } => {
-            noise(420.0, 0.2, 0.6, HEAD, Filter::Low);
-            tone(150.0, 60.0, 0.2, 0.4, Wave::Sine, HEAD);
-            hud::hurt_from(bearing);
-        }
+        Event::Hit { ghost: false, .. } => hud::hit_mark(false),
+        Event::Kill { ghost: false, .. } => hud::hit_mark(true),
+        Event::Hurt { .. } => hud::hurt_from(bearing),
         Event::Latched { .. } => {
-            tone(90.0, 700.0, 0.5, 0.3, Wave::Saw, place);
             app.live.update_value(|l| l.banner("", "A crawler is draining your time!", 1600.0));
-        }
-        Event::Reload => sound::reload(),
-        Event::Jump => tone(180.0, 320.0, 0.1, 0.07, Wave::Sine, HEAD),
-        Event::Step { who, at, loud } => {
-            if let Some(sounds) = ears::step(who, at, loud, dist) {
-                sound::play(&sounds, place);
-            }
         }
         Event::LoopEnd(_) => {
             app.rewinding.set(true);
-            tone(70.0, 1300.0, 1.3, 0.22, Wave::Saw, HEAD);
-            noise(1800.0, 1.3, 0.16, HEAD, Filter::Band);
             js::vibrate(60);
         }
         Event::LoopStart => {
@@ -342,22 +275,17 @@ fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
             app.controls.update_value(|c| c.wait = true);
             app.live.update_value(Live::clear_text);
             hud::pulse("flash", 500.0, 0.8);
-            tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, HEAD);
         }
-        Event::WaveClear => sound::chime(&[523.0, 659.0, 784.0, 1046.0], 110, 0.3, 0.2),
         Event::Failed => {
             app.rewinding.set(false);
-            tone(300.0, 60.0, 0.9, 0.3, Wave::Saw, HEAD);
             app.open_menu(Menu::OutOfLoops);
         }
         Event::Won => {
-            sound::chime(&[523.0, 659.0, 784.0, 1046.0, 1318.0], 140, 0.5, 0.22);
             let won = move || app.open_menu(Menu::Won(game::with(|g| g.sim.loops_used.iter().sum())));
             set_timeout(won, Duration::from_millis(1200));
         }
         Event::LevelUp { level } => level_up(app, level),
         Event::Died { .. } => {
-            tone(300.0, 50.0, 0.8, 0.35, Wave::Saw, HEAD);
             js::vibrate(120);
             app.save_arena();
         }
@@ -365,7 +293,6 @@ fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
             app.face_forward();
             app.live.update_value(Live::clear_text);
             hud::pulse("flash", 400.0, 0.6);
-            tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, HEAD);
         }
         Event::Frag { killer: 0, victim, xp } => {
             let prize = if app.arena() { format!("+{xp} EXP") } else { format!("+${xp}") };
@@ -375,7 +302,6 @@ fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
         Event::Frag { killer, victim, .. } => {
             news(app, format!("{} took down {}", app.name(killer), app.name(victim)), false);
         }
-        Event::Orb => tone(900.0, 1500.0, 0.07, 0.1, Wave::Triangle, HEAD),
         Event::RoundStart => {
             app.face_forward();
             app.live.update_value(Live::clear_text);
@@ -387,21 +313,11 @@ fn happen(app: App, Heard { event, place, bearing, dist }: Heard) {
                     app.live.update_value(|l| l.banner("", "Click once so that the mouse stays in the game.", 6000.0));
                 }
             }
-            tone(440.0, 880.0, 0.18, 0.16, Wave::Triangle, HEAD);
         }
-        Event::Go => {}
-        Event::Beep { .. } => tone(1900.0, 1900.0, 0.07, 0.16 * vol, Wave::Square, place),
-        Event::Planted { .. } => {
-            sound::chime(&[988.0, 988.0, 1318.0], 130, 0.12, 0.2);
-            app.live.update_value(|l| l.banner("The bomb is planted", "", 2200.0));
-        }
-        Event::Defused { .. } => tone(1318.0, 660.0, 0.3, 0.2, Wave::Triangle, HEAD),
-        Event::Exploded { .. } => {
-            noise(260.0, 1.0, 0.9 * vol.max(0.4), place, Filter::Low);
-            tone(110.0, 28.0, 0.9, 0.7 * vol.max(0.4), Wave::Sine, place);
-            js::vibrate(200);
-        }
+        Event::Planted { .. } => app.live.update_value(|l| l.banner("The bomb is planted", "", 2200.0)),
+        Event::Exploded { .. } => js::vibrate(200),
         Event::RoundOver { won } => round_over(app, won),
         Event::MatchOver => app.open_menu(Menu::MatchOver(game::with(|g| g.raid.score))),
+        _ => {}
     }
 }

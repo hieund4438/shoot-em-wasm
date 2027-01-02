@@ -15,7 +15,7 @@ use cpal::{
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use game::ears::{self, Filter, HEAD, Line, Place, Sound, Source, Wave};
+use game::ears::{self, Filter, HEAD, Line, Place, Sound, Source, Synth as _, Wave};
 
 use crate::hrtf::{Ears, RATE};
 
@@ -187,13 +187,6 @@ impl Synth {
         self.on.store(on, Ordering::Relaxed);
     }
 
-    fn play_later(&self, delay: f32, sounds: &[Sound], place: Place) {
-        if !self.on.load(Ordering::Relaxed) {
-            return;
-        }
-        self.add(Voice::new(sounds, place, delay));
-    }
-
     fn add(&self, voice: Voice) {
         let mut voices = self.voices.lock().unwrap_or_else(PoisonError::into_inner);
         // Without a device nobody takes them away.
@@ -201,9 +194,18 @@ impl Synth {
             voices.push(voice);
         }
     }
+}
+
+impl ears::Synth for Synth {
+    fn play_later(&self, delay: f32, sounds: &[Sound], place: Place) {
+        if !self.on.load(Ordering::Relaxed) {
+            return;
+        }
+        self.add(Voice::new(sounds, place, delay));
+    }
 
     /// Let the announcer speak, in `wait` seconds or once the last line is over.
-    pub fn say(&self, line: Line, wait: f32) {
+    fn say(&self, line: Line, wait: f32) {
         if !self.on.load(Ordering::Relaxed) {
             return;
         }
@@ -218,28 +220,8 @@ impl Synth {
     }
 
     /// Play sounds that belong together from one place.
-    pub fn play(&self, sounds: &[Sound], place: Place) {
+    fn play(&self, sounds: &[Sound], place: Place) {
         self.play_later(0.0, sounds, place);
-    }
-
-    /// A tone sliding between two pitches.
-    pub fn tone(&self, from: f32, to: f32, len: f32, vol: f32, wave: Wave, place: Place) {
-        self.play(&[ears::tone(from, to, len, vol, wave)], place);
-    }
-
-    pub fn noise(&self, freq: f32, len: f32, vol: f32, place: Place, filter: Filter) {
-        self.play(&[ears::noise(freq, len, vol, filter)], place);
-    }
-
-    pub fn noise_later(&self, delay: f32, freq: f32, len: f32, vol: f32, place: Place, filter: Filter) {
-        self.play_later(delay, &[ears::noise(freq, len, vol, filter)], place);
-    }
-
-    /// Notes one after another, `gap` seconds apart.
-    pub fn chime(&self, notes: &[f32], gap: f32, len: f32, vol: f32) {
-        for (i, &f) in notes.iter().enumerate() {
-            self.play_later(i as f32 * gap, &[ears::tone(f, f, len, vol, Wave::Triangle)], HEAD);
-        }
     }
 }
 
@@ -347,7 +329,7 @@ mod tests {
         let s = render(|s| s.tone(2440.0, 2220.0, 0.1, 0.3, Wave::Sine, from(Vec3::X)), 0.3);
         assert!(loudest(&s, 1) > 0.2 && loudest(&s, 1) > 2.0 * loudest(&s, 0));
         assert!(loudest(&s[9600..], 1) < 0.001);
-        let s = render(|s| s.noise_later(0.1, 3500.0, 0.05, 0.3, HEAD, Filter::High), 0.3);
+        let s = render(|s| s.play_later(0.1, &[ears::noise(3500.0, 0.05, 0.3, Filter::High)], HEAD), 0.3);
         assert_eq!(loudest(&s[..4300], 0), 0.0);
         assert!(loudest(&s[4410..], 0) > 0.05);
     }
