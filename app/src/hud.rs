@@ -229,7 +229,7 @@ fn RaidPanel() -> impl IntoView {
                 <div id="clock" class="num" class:late=move || v.with(|v| v.urgent)>{move || v.with(|v| v.clock.clone())}</div>
                 {team(1)}
             </div>
-            <div class="info"><span>"Round " {move || v.with(|v| v.round)}</span><span>{move || v.with(|v| v.bomb)}</span></div>
+            <div class="info"><span>"Round " {move || v.with(|v| v.round)} " of " {move || v.with(|v| v.rounds)}</span><span>{move || v.with(|v| v.bomb)}</span></div>
         </div>
         <div id="money" class="stat rd"><span class="num">"$" {move || v.with(|v| v.money)}</span></div>
         <div id="job" class="rd" class:off=move || v.with(|v| v.job.is_none())><span>{job}</span><div><i style=done></i></div></div>

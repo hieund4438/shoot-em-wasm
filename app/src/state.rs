@@ -4,7 +4,11 @@ use std::time::Duration;
 
 use game::Mode;
 use leptos::{html, prelude::*};
-use sim::{Phase, lan::ToServer};
+use sim::{
+    Phase,
+    lan::ToServer,
+    raid::{ROUNDS, USUAL_ROUNDS},
+};
 
 use crate::{
     controls::Controls,
@@ -37,6 +41,8 @@ pub struct App {
     pub full: RwSignal<bool>,
     pub tilt: RwSignal<bool>,
     pub tilt_sens: RwSignal<f64>,
+    /// Length of a bomb-mode match played alone.
+    pub rounds: RwSignal<u32>,
     // Progress.
     pub unlocked: RwSignal<usize>,
     pub best: RwSignal<Option<usize>>,
@@ -72,6 +78,7 @@ impl App {
             full: RwSignal::new(store::get("full", touch)),
             tilt: RwSignal::new(store::get("tilt", false)),
             tilt_sens: RwSignal::new(store::get("tiltSens", 1.5)),
+            rounds: RwSignal::new(store::get("rounds", USUAL_ROUNDS).clamp(*ROUNDS.start(), *ROUNDS.end())),
             unlocked: RwSignal::new(store::get("unlocked", 0)),
             best: RwSignal::new(store::get("best", None)),
             saved: RwSignal::new(store::get("arena", None)),
@@ -183,7 +190,7 @@ impl App {
 
     pub fn begin_raid(&self, map: usize) {
         lan::leave(*self);
-        game::start_raid(map, (js_sys::Math::random() * 1e9) as u32);
+        game::start_raid(map, self.rounds.get_untracked(), (js_sys::Math::random() * 1e9) as u32);
         self.enter_mode(Mode::Raid);
         self.face_forward();
     }

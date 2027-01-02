@@ -4,6 +4,7 @@ use std::{env, fs, path::PathBuf};
 
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
+use sim::raid::{ROUNDS, USUAL_ROUNDS};
 
 /// How far the player got in the arena.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -27,6 +28,8 @@ pub struct Settings {
     pub sound: bool,
     pub fullscreen: bool,
     pub arena: Progress,
+    /// Length of a bomb-mode match played alone.
+    pub rounds: u32,
 }
 
 impl Default for Settings {
@@ -38,6 +41,7 @@ impl Default for Settings {
             sound: true,
             fullscreen: false,
             arena: Progress::NONE,
+            rounds: USUAL_ROUNDS,
         }
     }
 }
@@ -57,6 +61,7 @@ impl Settings {
         let text = file().and_then(|f| fs::read_to_string(f).ok());
         let mut s: Self = text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         s.sens = s.sens.clamp(SENS.0, SENS.1);
+        s.rounds = s.rounds.clamp(*ROUNDS.start(), *ROUNDS.end());
         s
     }
 

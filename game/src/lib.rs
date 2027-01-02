@@ -152,12 +152,13 @@ pub fn start_arena(level: u32, xp: u32, seed: u32) {
     });
 }
 
-/// Start a match on one of [`raid::MAPS`].
-pub fn start_raid(map: usize, seed: u32) {
+/// Start a match of `rounds` rounds on one of [`raid::MAPS`].
+pub fn start_raid(map: usize, rounds: u32, seed: u32) {
     with(|g| {
         g.mode = Mode::Raid;
         g.lan = None;
         g.raid = Raid::new(map, seed);
+        g.raid.rounds = rounds;
         g.face_forward();
     });
 }

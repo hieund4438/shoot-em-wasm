@@ -366,7 +366,7 @@ pub fn draw(
                 fill = Some(if v.alive[side] > i { c } else { c.with_alpha(0.22) });
             }
             Part::Clock => (words, ink) = (Some(v.clock.clone()), Some(if v.urgent { RED } else { INK })),
-            Part::Info => words = Some(format!("Round {}    {}", v.round, v.bomb)),
+            Part::Info => words = Some(format!("Round {} of {}    {}", v.round, v.rounds, v.bomb)),
             Part::Tag(i) => match tags.iter().find(|t| t.fighter == i) {
                 Some(t) => (new.left, new.top) = (percent(t.x * 100.0), percent(t.y * 100.0)),
                 None => shown = false,

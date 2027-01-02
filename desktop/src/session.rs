@@ -8,7 +8,7 @@ use server::Server;
 use sim::{
     Input, io,
     lan::{Lobby, ToPage, ToServer},
-    raid::renumber,
+    raid::{USUAL_ROUNDS, renumber},
 };
 
 use crate::{
@@ -55,7 +55,7 @@ pub fn arena() -> bool {
 
 impl Session {
     pub fn new() -> Self {
-        new_match(0);
+        new_match(0, USUAL_ROUNDS);
         Self {
             screen: Screen::Home,
             server: None,
@@ -83,8 +83,8 @@ impl Session {
         });
     }
 
-    pub fn solo(&mut self, map: usize) {
-        new_match(map);
+    pub fn solo(&mut self, map: usize, rounds: u32) {
+        new_match(map, rounds);
         self.names = default_names();
         self.open(Screen::Playing);
     }
@@ -127,7 +127,7 @@ impl Session {
         (self.link, self.server, self.side, self.online) = (None, None, None, false);
         self.lobby = Lobby::default();
         self.names = default_names();
-        new_match(0);
+        new_match(0, USUAL_ROUNDS);
         self.open(Screen::Home);
     }
 
@@ -196,7 +196,7 @@ impl Session {
                 self.online = false;
                 self.lobby = Lobby::default();
                 if remote() {
-                    new_match(0);
+                    new_match(0, USUAL_ROUNDS);
                 }
                 // Ready to go on once the server answers again.
                 self.open(Screen::Lobby);
@@ -210,8 +210,8 @@ impl Session {
 }
 
 /// A match against bots, which also is the background of the menu.
-fn new_match(map: usize) {
-    game::start_raid(map, seed());
+fn new_match(map: usize, rounds: u32) {
+    game::start_raid(map, rounds, seed());
 }
 
 fn seed() -> u32 {

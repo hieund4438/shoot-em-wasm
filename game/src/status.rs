@@ -1,9 +1,11 @@
 //! What a HUD has to show, worked out from the match.
 
+use std::cmp::Ordering;
+
 use sim::{
     DT, Slot, io,
     io::Io,
-    raid::{self, ARMS, Bomb, HALF_TIME, Raid, SHOP, Stage, Why},
+    raid::{self, ARMS, Bomb, Raid, SHOP, Stage, Why, half_time},
 };
 
 /// The player, in any mode.
@@ -130,6 +132,7 @@ pub struct RaidView {
     pub score: [u32; 2],
     pub alive: [usize; 2],
     pub round: u32,
+    pub rounds: u32,
     pub attacking: bool,
     pub clock: String,
     /// The bomb is ticking or time is running out.
@@ -158,6 +161,7 @@ impl RaidView {
             score: r.score,
             alive: [r.alive(0), r.alive(1)],
             round: r.round,
+            rounds: r.rounds,
             attacking,
             clock: if r.stage == Stage::Over { "–".into() } else { format!("{}:{:02}", secs / 60, secs % 60) },
             urgent: fuse.is_some() || r.stage == Stage::Live && secs <= 10,
@@ -196,7 +200,21 @@ pub fn round_end(r: &Raid, won: bool) -> String {
         _ if won => "All opponents are down.",
         _ => "Your team is down.",
     };
-    if r.round == HALF_TIME { format!("{why} The teams swap sides.") } else { why.into() }
+    if r.round == half_time(r.rounds) { format!("{why} The teams swap sides.") } else { why.into() }
+}
+
+/// How a match ended, with the player's team first in the score.
+pub fn match_end([us, them]: [u32; 2]) -> &'static str {
+    match us.cmp(&them) {
+        Ordering::Greater => "Match won",
+        Ordering::Equal => "Match drawn",
+        Ordering::Less => "Match lost",
+    }
+}
+
+/// What a choice of rounds means.
+pub fn rounds(rounds: u32) -> String {
+    format!("{rounds} rounds, sides swap after {}", half_time(rounds))
 }
 
 /// Shown after somebody got the player: what they used, by index in [`ARMS`].

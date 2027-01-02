@@ -11,9 +11,10 @@ use bevy::{
     ui_widgets::{Activate, Button, TextInput},
     window::PrimaryWindow,
 };
+use game::status;
 use sim::{
     lan::{Lobby, NAME, ToServer},
-    raid::{MAPS, TEAM, UNITS, team},
+    raid::{MAPS, ROUNDS, TEAM, UNITS, team},
 };
 
 use crate::{
@@ -37,6 +38,8 @@ pub enum Do {
     Join,
     Side(usize),
     Map(usize),
+    /// Play this many rounds, alone or in the lobby.
+    Rounds(u32),
     Start,
     Again,
     Resume,
@@ -70,6 +73,7 @@ struct Look {
     hosting: Vec<String>,
     problem: String,
     sens: u32,
+    rounds: u32,
     sound: bool,
     full: bool,
     progress: Progress,
@@ -130,6 +134,17 @@ impl Maker<'_> {
         b.with_child((Text::new(label), TextLayout::no_wrap(), font, TextColor(INK), Pickable::IGNORE));
     }
 
+    /// Chooses how many rounds a match has.
+    fn rounds(&self, to: &mut Spawner, now: u32, open: bool) {
+        self.row(to, |r| {
+            self.label(r, "Match:");
+            for (label, new) in [("–", now - 1), ("+", now + 1)] {
+                self.button(r, Do::Rounds(new), label, false, open && ROUNDS.contains(&new));
+            }
+            self.label(r, status::rounds(now));
+        });
+    }
+
     fn input(&self, to: &mut Spawner, field: Field, value: &str, most: usize, width: f32) {
         to.spawn((
             TextInput,
@@ -181,6 +196,7 @@ pub fn show(
         hosting: addresses.iter().map(|ip| format!("{ip}:{port}")).collect(),
         problem: session.problem.clone(),
         sens: settings.sens,
+        rounds: settings.rounds,
         sound: settings.sound,
         full: settings.fullscreen,
         progress: settings.arena,
@@ -245,7 +261,7 @@ fn build(cmd: &mut Commands, m: &Maker, look: &Look, session: &Session, settings
                 });
             }
             Screen::Over([us, them]) => {
-                m.title(p, if us > them { "Match won" } else { "Match lost" });
+                m.title(p, status::match_end([us, them]));
                 let (kills, deaths) = game::with(|g| (g.raid.units[0].kills, g.raid.units[0].deaths));
                 let text = format!("Final score {us} to {them}. You took down {kills} and went down {deaths} times.");
                 m.text(p, text, 16.0, INK);
@@ -298,6 +314,7 @@ fn home(p: &mut Spawner, m: &Maker, look: &Look, settings: &Settings) {
             m.button(r, Do::Solo(k), &format!("Play on {}", map.name), true, true);
         }
     });
+    m.rounds(p, look.rounds, true);
     m.text(p, "Or play 5v5 over your local network, together with browsers:", 16.0, INK);
     m.row(p, |r| {
         m.label(r, "Your name");
@@ -324,7 +341,7 @@ fn lobby(p: &mut Spawner, m: &Maker, look: &Look) {
             m.text(p, format!("If that does not work: {}", rest.join(", ")), 13.0, INK);
         }
     }
-    let Lobby { places, you, playing, map } = &look.lobby;
+    let Lobby { places, you, playing, map, rounds } = &look.lobby;
     p.spawn(Node { column_gap: px(24), ..default() }).with_children(|teams| {
         for side in 0..2 {
             let column = Node { width: px(240), flex_direction: FlexDirection::Column, row_gap: px(3), ..default() };
@@ -345,13 +362,14 @@ fn lobby(p: &mut Spawner, m: &Maker, look: &Look) {
             });
         }
     });
+    let open = look.online && you.is_some() && !playing;
     m.row(p, |r| {
         m.label(r, format!("Map: {}", MAPS.get(*map).map_or("", |m| m.name)));
         for (k, other) in MAPS.iter().enumerate().filter(|(k, _)| k != map) {
-            let open = look.online && you.is_some() && !playing;
             m.button(r, Do::Map(k), &format!("Change to {}", other.name), false, open);
         }
     });
+    m.rounds(p, *rounds, open);
     let people = places.iter().flatten().count();
     let status = match (look.online, playing, you) {
         (false, ..) => "Looking for the host… The Windows firewall there has to allow the game on private networks.".into(),
@@ -380,17 +398,19 @@ pub fn activate(
             settings.arena = Progress::NONE;
             session.enter_arena(settings.arena);
         }
-        Do::Solo(map) => session.solo(map),
+        Do::Solo(map) => session.solo(map, settings.rounds),
         Do::Host => session.host(),
         Do::Join => {
             session.join(&settings.address);
         }
         Do::Side(side) => session.take_side(side),
         Do::Map(map) => session.tell(ToServer::Map(map)),
+        Do::Rounds(rounds) if session.lan() => session.tell(ToServer::Rounds(rounds)),
+        Do::Rounds(rounds) => settings.rounds = rounds,
         Do::Start => session.tell(ToServer::Start),
         // On a server, play goes on when it says so.
         Do::Again if session.lan() => session.tell(ToServer::Start),
-        Do::Again => session.solo(game::with(|g| g.raid.map)),
+        Do::Again => session.solo(game::with(|g| g.raid.map), settings.rounds),
         Do::Resume => session.resume(),
         Do::Leave => session.leave(),
         Do::Sens(by) => settings.change_sens(by),
