@@ -60,15 +60,13 @@ impl Raid {
     }
 
     /// `i` hits `j` from `o` at the point `at`. Nobody gets hurt once the round is decided.
-    pub(super) fn hurt(&mut self, i: usize, j: usize, dmg: f32, o: Vec3, at: Vec3) {
+    pub(super) fn hurt(&mut self, i: usize, j: usize, mut dmg: f32, o: Vec3, at: Vec3) {
         if self.stage == Stage::Over {
             return;
         }
         let tick = self.tick;
-        let mercy = if self.humans[j] && !self.humans[i] { MERCY } else { 1.0 };
         let with = self.units[i].held();
         let u = &mut self.units[j];
-        let mut dmg = dmg * mercy;
         if u.armor > 0.0 {
             u.armor = (u.armor - dmg * 0.4).max(0.0);
             dmg *= ARMOR;
