@@ -5,7 +5,7 @@
 //! Attackers come from the south (+z), defenders from the north (-z). Site A sits on the raised
 //! plateau in the north-east, Site B in the walled courtyard in the north-west.
 
-use crate::{Solid, Vec3, raid::Map};
+use crate::{Solid, Vec3, raid::{Map, Reach}};
 
 /// Half the side of the square map, in metres (100 m × 100 m).
 pub const HALF: f32 = 50.0;
@@ -314,6 +314,7 @@ pub static MAP: Map = Map {
     name: "Dust",
     about: "a large desert town with Long A, Mid doors, a catwalk overpass and B tunnels",
     half: HALF,
+    reach: Reach { sight: 67.5, alarm: 24.0, fog: [45.0, 220.0], shadow: 75.0 },
     solids,
     deck: Some(DECK),
     starts: [Vec3::new(-1.0, 0.0, 41.0), Vec3::new(2.0, 0.0, -34.0)],
@@ -330,12 +331,14 @@ pub static MAP: Map = Map {
             Vec3::new(-17.0, 0.0, -3.5),
         ],
     ],
+    // The map is large, so defenders who step forward get caught alone. They wait at the back of
+    // each site instead, where attackers have to come to them.
     posts: [
-        [Vec3::new(42.0, DECK, -43.0), Vec3::new(30.0, DECK, -40.0), Vec3::new(22.0, DECK, -29.0)],
-        [Vec3::new(-35.0, 0.0, -42.0), Vec3::new(-39.0, 0.0, -19.0), Vec3::new(-26.0, 0.0, -32.0)],
+        [Vec3::new(44.0, DECK, -44.0), Vec3::new(36.0, DECK, -44.0), Vec3::new(25.0, DECK, -44.0)],
+        [Vec3::new(-44.0, 0.0, -44.0), Vec3::new(-36.0, 0.0, -44.0), Vec3::new(-28.0, 0.0, -44.0)],
         [Vec3::new(-3.0, 0.0, -20.0), Vec3::new(10.0, 0.0, -21.0), Vec3::new(-15.0, 0.0, -23.0)],
     ],
-    watch: [Vec3::new(38.0, DECK, -28.0), Vec3::new(-35.0, 0.0, -15.0), Vec3::new(-1.0, 0.0, 0.0)],
+    watch: [Vec3::new(31.0, DECK, -30.0), Vec3::new(-35.0, 0.0, -25.0), Vec3::new(-1.0, 0.0, 0.0)],
 };
 
 #[cfg(test)]
@@ -358,8 +361,13 @@ mod tests {
         // Short A overpass: walkable on top (Catwalk -> Site A) and underneath (CT Spawn -> Long A).
         let over = grid.path(Vec3::new(9.0, DECK, -10.0), MAP.sites[0]);
         assert!(over.iter().any(|p| p.x > 12.0 && p.x < 18.0 && (p.y - DECK).abs() < 0.01), "{over:?}");
-        let under = grid.path(MAP.starts[1], Vec3::new(32.0, 0.0, -20.0));
-        assert!(under.iter().any(|p| p.x > 6.0 && p.x < 18.0 && p.y == 0.0), "{under:?}");
+        // The same square under the overpass is a place to stand on both floors, and both are reached.
+        for y in [0.0, DECK] {
+            let p = Vec3::new(15.0, y, -28.0);
+            assert!(grid.spot(p).is_some(), "{p} is not a place to stand");
+            let way = grid.path(MAP.starts[1], p);
+            assert!(way.first().is_some_and(|q| (q.y - y).abs() < 0.01), "no way to {p}: {way:?}");
+        }
         // Upper and Lower B Tunnels connect Mid and T Spawn to Site B.
         let lower_to_b = grid.path(Vec3::new(-1.0, 0.0, -3.0), MAP.sites[1]);
         assert!(!lower_to_b.is_empty());

@@ -7,7 +7,7 @@ use bevy::{
     camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
-    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster},
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster},
     log::LogPlugin,
     math::Affine2,
     pbr::{DistanceFog, FogFalloff},
@@ -16,7 +16,7 @@ use bevy::{
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
     winit::{UpdateMode, WinitSettings},
 };
-use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{DUST, MAPS, TOWN}};
+use sim::{ARENA, DT, EYE, Event, Kind, MAX_LOOPS, Phase, knife, raid::{DUST, MAPS, Reach, TOWN}};
 
 use crate::{Lens, Mode, guns, view_dust, view_io, view_raid, view_town, with};
 
@@ -125,7 +125,7 @@ pub fn app(window: Window, low: bool) -> App {
         Update,
         (
             advance,
-            (camera, gun, sky, roots, fx, spin),
+            (camera, gun, sky, roots, reach, fx, spin),
             (foes, omens, ghosts, legs, shots).run_if(|| with(|g| g.mode == Mode::Loop)),
             (view_io::bots, view_io::guns).run_if(|| with(|g| g.mode != Mode::Loop)),
             view_io::orbs.run_if(|| with(|g| g.mode == Mode::Arena)),
@@ -337,12 +337,7 @@ fn setup(
             shadow_maps_enabled: !low.0,
             ..default()
         },
-        CascadeShadowConfigBuilder {
-            num_cascades: 1,
-            maximum_distance: 75.0,
-            ..default()
-        }
-        .build(),
+        shadows(&Reach::SMALL),
         Transform::default(),
     ));
 
@@ -351,11 +346,7 @@ fn setup(
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection { near: 0.05, ..default() }),
         Tonemapping::KhronosPbrNeutral,
-        DistanceFog {
-            color: SKY,
-            falloff: FogFalloff::Linear { start: 45.0, end: 220.0 },
-            ..default()
-        },
+        fog(&Reach::SMALL),
         if low.0 { Msaa::Off } else { Msaa::Sample4 },
         Transform::default(),
     ));
@@ -667,6 +658,28 @@ fn roots(mut q: Query<(&Root, &mut Visibility)>) {
     let (mode, map) = with(|g| (g.mode, g.raid.map));
     for (r, mut v) in &mut q {
         v.set_if_neq(if r.0 == mode && r.1.is_none_or(|m| m == map) { Visibility::Inherited } else { Visibility::Hidden });
+    }
+}
+
+fn shadows(r: &Reach) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder { num_cascades: 1, maximum_distance: r.shadow, ..default() }.build()
+}
+
+fn fog(r: &Reach) -> DistanceFog {
+    DistanceFog { color: SKY, falloff: FogFalloff::Linear { start: r.fog[0], end: r.fog[1] }, ..default() }
+}
+
+/// Fog and shadows reach as far as the map being played needs.
+fn reach(
+    mut now: Local<Option<Reach>>,
+    mut sun: Single<&mut CascadeShadowConfig, With<Sun>>,
+    mut eye: Single<&mut DistanceFog, With<Eye>>,
+) {
+    let want = with(|g| if g.mode == Mode::Raid { g.raid.map().reach } else { Reach::SMALL });
+    if *now != Some(want) {
+        *now = Some(want);
+        **sun = shadows(&want);
+        **eye = fog(&want);
     }
 }
 
