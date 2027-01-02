@@ -159,7 +159,6 @@ impl Grid {
 
     /// How far every spot is from `from`, walking, in tenths of a metre. Spots that cannot be
     /// reached are `u32::MAX`.
-    #[cfg(test)]
     pub fn distances(&self, from: Vec3) -> Vec<u32> {
         let start = self.near(from);
         let mut cost = vec![u32::MAX; self.spots.len()];

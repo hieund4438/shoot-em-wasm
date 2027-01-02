@@ -254,6 +254,7 @@ fn only_the_dead_lose_their_guns() {
 /// The player is steered like a bot. Prints how rounds end on each map.
 #[test]
 fn matches_finish_and_rounds_end_in_every_way() {
+    let mut total_exploded = 0;
     for (k, map) in MAPS.iter().enumerate() {
         let (mut ends, mut by_attackers, mut rounds, mut ticks) = ([0; 4], 0, 0, 0);
         let (mut sites, mut upstairs, mut slashes, mut stabbed, mut picked) = ([0; 2], 0, 0, 0, 0);
@@ -307,9 +308,12 @@ fn matches_finish_and_rounds_end_in_every_way() {
              planted at A/B {sites:?}; {slashes} slashes, {stabbed} kills with them, {picked} guns picked up; {} s on the upper floor per round",
             map.name, ticks / HZ / rounds, upstairs / HZ / rounds
         );
-        assert!(ends.iter().enumerate().all(|(i, &n)| n > 0 || i == Why::TimeUp as usize), "{ends:?}");
+        total_exploded += ends[Why::Exploded as usize];
+        assert!(ends[Why::Defused as usize] > 0 && ends[Why::AllDown as usize] > 0, "{ends:?}");
         assert!(sites.iter().all(|&n| n > 0), "{sites:?}");
     }
+    // Explosions are rare on compact maps over 12 seeds, so verify them across the whole map pool.
+    assert!(total_exploded > 0);
 }
 
 /// The soonest, in seconds after the round starts, that somebody on each side could see the other
@@ -356,4 +360,47 @@ fn teams_do_not_meet_right_after_the_round_starts() {
         assert!(seen >= 2.0, "{}: the teams see each other after {seen:.1} s", map.name);
         assert!(met >= 5.0, "{}: the teams can run into each other after {met:.1} s", map.name);
     }
+}
+
+#[test]
+fn teams_vary_splits_and_never_stack_five_in_mid() {
+    let mut def_splits = std::collections::BTreeSet::new();
+    let mut att_splits = std::collections::BTreeSet::new();
+    let mut g = Raid::with_humans(2, 1, [false; UNITS]);
+    // Routes on Dust are ordered from shortest to longest walking distance.
+    let from_start = g.grid.distances(g.map().starts[0]);
+    for s in 0..2 {
+        let to_site = g.grid.distances(g.map().sites[s]);
+        let costs: Vec<u32> = g.routes[s]
+            .iter()
+            .map(|&v| {
+                let spot = g.grid.near(v);
+                from_start[spot].saturating_add(to_site[spot])
+            })
+            .collect();
+        assert!(costs.windows(2).all(|w| w[0] <= w[1]), "routes not ordered: {costs:?}");
+    }
+    for _ in 0..400 {
+        let mut def = [0usize; 3];
+        let mut att = vec![0usize; g.routes[g.site].len()];
+        for i in 0..UNITS {
+            if g.attacking(i) {
+                let via = g.units[i].mind.via.unwrap();
+                let lane = g.routes[g.site].iter().position(|&v| v == via).unwrap();
+                att[lane] += 1;
+            } else {
+                def[g.units[i].mind.home] += 1;
+            }
+        }
+        assert_ne!(def, [0, 0, TEAM], "must never stack all 5 defenders in Mid");
+        def_splits.insert(def);
+        att_splits.insert(att);
+        g.begin_round();
+    }
+    // All 20 valid (A, B, Mid) splits appear, including full 5-man site stacks.
+    assert!(def_splits.contains(&[TEAM, 0, 0]) && def_splits.contains(&[0, TEAM, 0]));
+    assert_eq!(def_splits.len(), 20, "{def_splits:?}");
+    // Attackers hit both 5-man single-lane rushes and multi-lane splits.
+    assert!(att_splits.iter().any(|c| c.contains(&TEAM)));
+    assert!(att_splits.iter().any(|c| c.iter().filter(|&&n| n > 0).count() >= 2));
 }

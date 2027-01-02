@@ -17,7 +17,73 @@ pub(super) struct Mind {
     pub(super) via: Option<Vec3>,
     /// Ticks to hang back at the start of a round.
     pub(super) wait: u32,
+    /// Assigned defending zone for this round: 0 = site A, 1 = site B, 2 = middle.
+    pub(super) home: usize,
     pub(super) post: usize,
+}
+
+/// Randomly splits `TEAM` players across `buckets` choices (0..buckets) uniformly over all
+/// non-negative compositions summing to `TEAM`, then shuffles slot assignments.
+/// If `forbid_all` is `Some(b)`, excludes putting all `TEAM` players into bucket `b`.
+pub(super) fn split_team(rng: &mut Rng, buckets: usize, forbid_all: Option<usize>) -> [usize; TEAM] {
+    debug_assert!(buckets >= 1);
+    let mut out = [0; TEAM];
+    if buckets == 1 {
+        return out;
+    }
+    let total = TEAM + buckets - 1;
+    let mut bars = Vec::with_capacity(buckets - 1);
+    loop {
+        bars.clear();
+        while bars.len() < buckets - 1 {
+            let pick = rng.below(total);
+            if !bars.contains(&pick) {
+                bars.push(pick);
+            }
+        }
+        bars.sort_unstable();
+        let mut at = 0;
+        let mut prev = 0;
+        let mut counts = vec![0usize; buckets];
+        for (b, &bar) in bars.iter().enumerate() {
+            counts[b] = bar - prev;
+            prev = bar + 1;
+        }
+        counts[buckets - 1] = total - prev;
+        if forbid_all.is_some_and(|b| b < buckets && counts[b] == TEAM) {
+            continue;
+        }
+        for (b, &n) in counts.iter().enumerate() {
+            for _ in 0..n {
+                out[at] = b;
+                at += 1;
+            }
+        }
+        break;
+    }
+    for i in (1..TEAM).rev() {
+        let j = rng.below(i + 1);
+        out.swap(i, j);
+    }
+    out
+}
+
+/// Orders each site's attack routes from shortest to longest walking distance (`start -> via -> site`).
+pub(super) fn rank_routes(grid: &Grid, map: &Map) -> [Vec<Vec3>; 2] {
+    let from_start = grid.distances(map.starts[0]);
+    std::array::from_fn(|s| {
+        let to_site = grid.distances(map.sites[s]);
+        let mut ranked: Vec<(u32, Vec3)> = map.routes[s]
+            .iter()
+            .copied()
+            .map(|via| {
+                let spot = grid.near(via);
+                (from_start[spot].saturating_add(to_site[spot]), via)
+            })
+            .collect();
+        ranked.sort_by_key(|(cost, _)| *cost);
+        ranked.into_iter().map(|(_, via)| via).collect()
+    })
 }
 
 impl Raid {
@@ -67,6 +133,12 @@ impl Raid {
             == Some(i)
     }
 
+    /// First living defender assigned to `home`, who anchors it until the bomb is planted.
+    fn is_anchor(&self, i: usize, home: usize) -> bool {
+        let start = team(i) * TEAM;
+        (start..start + TEAM).find(|&j| self.units[j].alive() && self.units[j].mind.home == home) == Some(i)
+    }
+
     /// Where bot `i` should be, and what to watch from there.
     fn orders(&self, i: usize) -> (Vec3, Vec3) {
         let (mind, map) = (&self.units[i].mind, self.map());
@@ -86,13 +158,16 @@ impl Raid {
         if let Bomb::Planted { at, .. } = self.bomb {
             return (if self.is_closest(i, at) { at } else { around(at, 4.0) }, at);
         }
-        // Two at each site and one in the middle, who joins in where the attack comes.
-        let home = [0, 1, 2, 0, 1][i % TEAM];
+        // Each round defenders split randomly across A, B and Mid. On alarm, Mid and any extra
+        // off-site defenders rotate immediately while at most one anchor stays unless low on players.
+        let home = mind.home;
         let place = match self.alarm {
-            Some(s) if home == 2 || i % TEAM >= 3 => s,
+            Some(s) if home == 2 => s,
+            Some(s) if home != s && (!self.is_anchor(i, home) || self.alive(team(i)) <= 2) => s,
             _ => home,
         };
-        (map.posts[place][(mind.post + i) % 3], map.watch[place])
+        let post = if place == home { mind.post } else { (mind.post + i) % 3 };
+        (map.posts[place][post], map.watch[place])
     }
 
     pub(super) fn think(&mut self, i: usize) -> Input {

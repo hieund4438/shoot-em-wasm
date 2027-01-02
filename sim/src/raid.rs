@@ -283,6 +283,8 @@ pub struct Raid {
     site: usize,
     /// Site the defenders know to be under attack.
     alarm: Option<usize>,
+    /// Each site's attack routes ordered from shortest to longest walking distance.
+    routes: [Vec<Vec3>; 2],
     grid: Grid,
     rng: Rng,
 }
@@ -308,12 +310,15 @@ impl Raid {
 
     pub fn with_humans(map: usize, seed: u32, humans: [bool; UNITS]) -> Self {
         let solids = (MAPS[map].solids)();
+        let grid = Grid::new(&solids, MAPS[map].half, true);
+        let routes = bots::rank_routes(&grid, MAPS[map]);
         let mut g = Raid {
             map,
             tick: 0,
             humans,
             units: vec![Unit::default(); UNITS],
-            grid: Grid::new(&solids, MAPS[map].half, true),
+            routes,
+            grid,
             solids,
             events: vec![],
             stage: Stage::Buy,
@@ -389,13 +394,33 @@ impl Raid {
         self.drops.clear();
         self.site = self.rng.below(2);
         self.alarm = None;
+        let lanes = bots::split_team(&mut self.rng, self.routes[self.site].len(), None);
+        let mut lane_size = [0usize; 4];
+        for &l in &lanes {
+            if l < lane_size.len() {
+                lane_size[l] += 1;
+            }
+        }
+        // Heavy rushes (4-5 attackers down one lane) move out quickly together; splits stagger more.
+        let fast_rush = lane_size.into_iter().any(|n| n >= 4);
+        let max_wait = if fast_rush { HZ as usize * 3 / 2 } else { HZ as usize * 5 };
+        // Defenders split across A (0), B (1) and Mid (2), never stacking all 5 in Mid.
+        let homes = bots::split_team(&mut self.rng, 3, Some(2));
+        let post_off = [self.rng.below(3), self.rng.below(3), self.rng.below(3)];
+        let mut zone_seen = [0usize; 3];
         for i in 0..UNITS {
-            let ways = self.map().routes[self.site];
-            let (way, wait) = (self.rng.below(ways.len()), self.rng.below(HZ as usize * 5) as u32);
-            self.units[i].mind.post = self.rng.below(3);
+            let slot = i % TEAM;
             if self.attacking(i) {
-                self.units[i].mind.via = Some(ways[way]);
+                let via = self.routes[self.site][lanes[slot]];
+                let wait = self.rng.below(max_wait) as u32;
+                self.units[i].mind.via = Some(via);
                 self.units[i].mind.wait = wait;
+                self.units[i].mind.post = self.rng.below(3);
+            } else {
+                let home = homes[slot];
+                self.units[i].mind.home = home;
+                self.units[i].mind.post = (post_off[home] + zone_seen[home]) % 3;
+                zone_seen[home] += 1;
             }
             if !self.humans[i] {
                 self.shop_for(i);
