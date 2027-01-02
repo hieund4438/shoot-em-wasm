@@ -68,24 +68,6 @@ pub(super) fn split_team(rng: &mut Rng, buckets: usize, forbid_all: Option<usize
     out
 }
 
-/// Orders each site's attack routes from shortest to longest walking distance (`start -> via -> site`).
-pub(super) fn rank_routes(grid: &Grid, map: &Map) -> [Vec<Vec3>; 2] {
-    let from_start = grid.distances(map.starts[0]);
-    std::array::from_fn(|s| {
-        let to_site = grid.distances(map.sites[s]);
-        let mut ranked: Vec<(u32, Vec3)> = map.routes[s]
-            .iter()
-            .copied()
-            .map(|via| {
-                let spot = grid.near(via);
-                (from_start[spot].saturating_add(to_site[spot]), via)
-            })
-            .collect();
-        ranked.sort_by_key(|(cost, _)| *cost);
-        ranked.into_iter().map(|(_, via)| via).collect()
-    })
-}
-
 impl Raid {
 
     pub fn sees(&self, i: usize, j: usize) -> bool {
@@ -133,14 +115,15 @@ impl Raid {
             == Some(i)
     }
 
-    /// First living defender assigned to `home`, who anchors it until the bomb is planted.
+    /// First living bot assigned to defend `home`, who anchors it until the bomb is planted.
+    /// People are left to decide alone.
     fn is_anchor(&self, i: usize, home: usize) -> bool {
         let start = team(i) * TEAM;
-        (start..start + TEAM).find(|&j| self.units[j].alive() && self.units[j].mind.home == home) == Some(i)
+        (start..start + TEAM).find(|&j| !self.humans[j] && self.units[j].alive() && self.units[j].mind.home == home) == Some(i)
     }
 
     /// Where bot `i` should be, and what to watch from there.
-    fn orders(&self, i: usize) -> (Vec3, Vec3) {
+    pub(super) fn orders(&self, i: usize) -> (Vec3, Vec3) {
         let (mind, map) = (&self.units[i].mind, self.map());
         let site = map.sites[self.site];
         let around = |p: Vec3, r: f32| {

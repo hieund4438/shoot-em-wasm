@@ -367,26 +367,13 @@ fn teams_vary_splits_and_never_stack_five_in_mid() {
     let mut def_splits = std::collections::BTreeSet::new();
     let mut att_splits = std::collections::BTreeSet::new();
     let mut g = Raid::with_humans(2, 1, [false; UNITS]);
-    // Routes on Dust are ordered from shortest to longest walking distance.
-    let from_start = g.grid.distances(g.map().starts[0]);
-    for s in 0..2 {
-        let to_site = g.grid.distances(g.map().sites[s]);
-        let costs: Vec<u32> = g.routes[s]
-            .iter()
-            .map(|&v| {
-                let spot = g.grid.near(v);
-                from_start[spot].saturating_add(to_site[spot])
-            })
-            .collect();
-        assert!(costs.windows(2).all(|w| w[0] <= w[1]), "routes not ordered: {costs:?}");
-    }
     for _ in 0..400 {
         let mut def = [0usize; 3];
-        let mut att = vec![0usize; g.routes[g.site].len()];
+        let mut att = vec![0usize; g.map().routes[g.site].len()];
         for i in 0..UNITS {
             if g.attacking(i) {
                 let via = g.units[i].mind.via.unwrap();
-                let lane = g.routes[g.site].iter().position(|&v| v == via).unwrap();
+                let lane = g.map().routes[g.site].iter().position(|&v| v == via).unwrap();
                 att[lane] += 1;
             } else {
                 def[g.units[i].mind.home] += 1;
@@ -403,4 +390,28 @@ fn teams_vary_splits_and_never_stack_five_in_mid() {
     // Attackers hit both 5-man single-lane rushes and multi-lane splits.
     assert!(att_splits.iter().any(|c| c.contains(&TEAM)));
     assert!(att_splits.iter().any(|c| c.iter().filter(|&&n| n > 0).count() >= 2));
+}
+
+#[test]
+fn a_bot_stays_at_the_quiet_site_even_with_a_person_there() {
+    let mut g = Raid::new(0, 1);
+    g.attackers = 1;
+    for (i, home) in [1, 1, 1, 0, 2].into_iter().enumerate() {
+        g.units[i].mind.home = home;
+    }
+    g.alarm = Some(0);
+    let stay: Vec<_> = (1..TEAM).filter(|&i| g.map().posts[1].contains(&g.orders(i).0)).collect();
+    assert_eq!(stay, [1]);
+}
+
+#[test]
+fn people_and_bots_take_the_same_damage() {
+    let mut g = Raid::new(0, 1);
+    g.stage = Stage::Live;
+    for j in [0, 1] {
+        g.hurt(TEAM, j, 30.0, Vec3::ZERO, Vec3::ZERO);
+    }
+    assert!(g.humans[0] && !g.humans[1]);
+    assert_eq!(g.units[0].hp, 70.0);
+    assert_eq!(g.units[1].hp, 70.0);
 }

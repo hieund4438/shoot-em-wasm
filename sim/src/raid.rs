@@ -39,8 +39,6 @@ const SPEED: f32 = 6.2;
 const HEAD: f32 = 4.0;
 /// Share of the damage that gets through armor.
 const ARMOR: f32 = 0.75;
-/// Bots hurt people less than each other: this is meant to be a relaxed game.
-const MERCY: f32 = 0.8;
 const REACH: f32 = 1.8;
 /// How far bots go out of their way for a better gun on the ground.
 const DETOUR: f32 = 9.0;
@@ -283,8 +281,6 @@ pub struct Raid {
     site: usize,
     /// Site the defenders know to be under attack.
     alarm: Option<usize>,
-    /// Each site's attack routes ordered from shortest to longest walking distance.
-    routes: [Vec<Vec3>; 2],
     grid: Grid,
     rng: Rng,
 }
@@ -310,15 +306,12 @@ impl Raid {
 
     pub fn with_humans(map: usize, seed: u32, humans: [bool; UNITS]) -> Self {
         let solids = (MAPS[map].solids)();
-        let grid = Grid::new(&solids, MAPS[map].half, true);
-        let routes = bots::rank_routes(&grid, MAPS[map]);
         let mut g = Raid {
             map,
             tick: 0,
             humans,
             units: vec![Unit::default(); UNITS],
-            routes,
-            grid,
+            grid: Grid::new(&solids, MAPS[map].half, true),
             solids,
             events: vec![],
             stage: Stage::Buy,
@@ -394,7 +387,8 @@ impl Raid {
         self.drops.clear();
         self.site = self.rng.below(2);
         self.alarm = None;
-        let lanes = bots::split_team(&mut self.rng, self.routes[self.site].len(), None);
+        let routes = self.map().routes[self.site];
+        let lanes = bots::split_team(&mut self.rng, routes.len(), None);
         let mut lane_size = [0usize; 4];
         for &l in &lanes {
             if l < lane_size.len() {
@@ -411,7 +405,7 @@ impl Raid {
         for i in 0..UNITS {
             let slot = i % TEAM;
             if self.attacking(i) {
-                let via = self.routes[self.site][lanes[slot]];
+                let via = routes[lanes[slot]];
                 let wait = self.rng.below(max_wait) as u32;
                 self.units[i].mind.via = Some(via);
                 self.units[i].mind.wait = wait;
