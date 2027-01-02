@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn the_upper_floor_is_not_a_wall() {
-        for map_id in [raid::TOWN, raid::DUST] {
+        for map_id in (0..raid::MAPS.len()).filter(|&k| raid::MAPS[k].deck.is_some()) {
             let r = Raid::new(map_id, 1);
             let mut map = Map::default();
             map.draw_plan(r.map().half, &r.solids, r.map().deck, &r.map().sites);

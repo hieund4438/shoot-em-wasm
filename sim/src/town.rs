@@ -4,7 +4,7 @@
 //! Attackers come from the south (+z), defenders from the north (-z). Site A is the market in the
 //! north-east, site B the churchyard in the north-west.
 
-use crate::{Solid, Vec3, raid::Map};
+use crate::{Solid, Vec3, raid::{Map, Reach}};
 
 /// Height of the churchyard, the loggia and the bridge between them.
 pub const DECK: f32 = 2.8;
@@ -253,6 +253,7 @@ pub static MAP: Map = Map {
     name: "Borgo",
     about: "a small Italian town with alleys, a market and a raised churchyard",
     half: crate::io::HALF,
+    reach: Reach::SMALL,
     solids,
     deck: Some(DECK),
     starts: [Vec3::new(1.0, 0.0, 29.5), Vec3::new(-4.0, 0.0, -30.0)],

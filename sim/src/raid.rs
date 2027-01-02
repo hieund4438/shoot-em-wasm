@@ -142,6 +142,8 @@ pub struct Map {
     pub about: &'static str,
     /// Half the side of the square map, in metres.
     pub half: f32,
+    /// How far bots and the camera see on it.
+    pub reach: Reach,
     pub solids: fn() -> Vec<Solid>,
     /// Height of its upper floor, if it has one.
     pub deck: Option<f32>,
@@ -155,6 +157,24 @@ pub struct Map {
     pub(crate) posts: [[Vec3; 3]; 3],
     /// What they watch from there.
     pub(crate) watch: [Vec3; 3],
+}
+
+/// How far one sees on a map. Larger maps need more, so that they do not play as a fog of close fights.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Reach {
+    /// Bots notice somebody up to this far.
+    pub sight: f32,
+    /// Defenders are called to a site when an attacker shows up this close to it.
+    pub alarm: f32,
+    /// Where fog starts to hide things, and where it hides everything.
+    pub fog: [f32; 2],
+    /// How far away shadows are still drawn.
+    pub shadow: f32,
+}
+
+impl Reach {
+    /// For maps as large as the arena.
+    pub const SMALL: Reach = Reach { sight: 48.0, alarm: 17.0, fog: [35.0, 190.0], shadow: 55.0 };
 }
 
 /// What a minimap shows where a solid stands.
@@ -185,15 +205,12 @@ impl Patch {
 }
 
 pub static MAPS: [&Map; 3] = [&DEPOT, &town::MAP, &dust::MAP];
-/// Index of the town in [`MAPS`].
-pub const TOWN: usize = 1;
-/// Index of the desert map in [`MAPS`].
-pub const DUST: usize = 2;
 
 static DEPOT: Map = Map {
     name: "Depot",
     about: "an open yard with containers, all on one level",
     half: HALF,
+    reach: Reach::SMALL,
     solids: depot,
     deck: None,
     starts: [Vec3::new(0.0, 0.0, 31.5), Vec3::new(0.0, 0.0, -31.5)],
@@ -1133,8 +1150,7 @@ impl Raid {
             let d = u.pos - me.pos;
             let away = wrap(yaw_of(d) - me.yaw).abs();
             let grudge = me.hurt_by == Some(j) && self.tick - me.last_hurt < HZ * 2;
-            let sight = if self.map().half > HALF { self.map().half * 1.35 } else { 48.0 };
-            if d.length() > sight || (away > 1.1 && !grudge && d.length() > 4.0) {
+            if d.length() > self.map().reach.sight || (away > 1.1 && !grudge && d.length() > 4.0) {
                 continue;
             }
             let score = d.length() - if me.mind.target == Some(j) { 6.0 } else { 0.0 };
@@ -1215,8 +1231,8 @@ impl Raid {
             if let Some(j) = new.filter(|_| !self.attacking(i) && self.alarm.is_none()) {
                 // Call for help when the attack shows at a site.
                 let p = self.units[j].pos;
-                let reach = if self.map().half > HALF { self.map().half * 0.48 } else { 17.0 };
-                self.alarm = self.map().sites.iter().position(|s| flat(*s, p) < reach);
+                let alarm = self.map().reach.alarm;
+                self.alarm = self.map().sites.iter().position(|s| flat(*s, p) < alarm);
             }
         }
         let job = self.job(i).is_some();
