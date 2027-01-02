@@ -70,7 +70,7 @@ impl Patch {
     }
 }
 
-pub static MAPS: [&Map; 3] = [&DEPOT, &town::MAP, &dust::MAP];
+pub static MAPS: [&Map; 5] = [&DEPOT, &town::MAP, &dust::MAP, &crate::medina::MAP, &crate::serra::MAP];
 
 pub(super) static DEPOT: Map = Map {
     name: "Depot",

@@ -102,20 +102,20 @@ pub const DOMES: [([f32; 3], f32); 4] = [
 ];
 
 #[derive(Default)]
-struct Builder(Vec<Part>);
+pub(crate) struct Builder(pub(crate) Vec<Part>);
 
 impl Builder {
-    fn block(&mut self, stuff: Stuff, x: [f32; 2], y: [f32; 2], z: [f32; 2]) {
+    pub(crate) fn block(&mut self, stuff: Stuff, x: [f32; 2], y: [f32; 2], z: [f32; 2]) {
         let solid = Solid { min: Vec3::new(x[0], y[0], z[0]), max: Vec3::new(x[1], y[1], z[1]) };
         self.0.push(Part { stuff, solid });
     }
 
-    fn prop(&mut self, stuff: Stuff, c: [f32; 3], half: [f32; 2], h: f32) {
+    pub(crate) fn prop(&mut self, stuff: Stuff, c: [f32; 3], half: [f32; 2], h: f32) {
         self.block(stuff, [c[0] - half[0], c[0] + half[0]], [c[1], c[1] + h], [c[2] - half[1], c[2] + half[1]]);
     }
 
     /// Ramp/stairs up to `DECK`. Ends at `top` and descends along `away` (a unit step in x or z).
-    fn stairs(&mut self, across: [f32; 2], top: f32, away: [f32; 2]) {
+    pub(crate) fn stairs(&mut self, across: [f32; 2], top: f32, away: [f32; 2]) {
         for k in 1..STEPS {
             let h = DECK * k as f32 / STEPS as f32;
             let reach = top + (away[0] + away[1]) * TREAD * (STEPS - k) as f32;

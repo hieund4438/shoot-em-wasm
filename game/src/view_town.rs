@@ -1,9 +1,12 @@
-//! Draws the town. Everything is merged into one mesh per texture, so that phones get few draw calls.
+//! Draws the hill towns, Borgo and Serra. Everything is merged into one mesh per texture, so that phones get few draw calls.
 
 use std::f32::consts::PI;
 
 use bevy::prelude::*;
-use sim::town::{self, CEILING, DECK, HOME, HOME_WALLS, Stuff};
+use sim::{
+    serra,
+    town::{self, CEILING, DECK, HOME, HOME_WALLS, Part, Roof, Stuff},
+};
 
 use crate::mesh::{self, Front, Rgb, SIDE, Shape, Skin};
 
@@ -24,6 +27,8 @@ const WATER: Rgb = [0.30, 0.56, 0.62];
 /// One shape for each texture.
 #[derive(Default)]
 struct Town {
+    /// Walls that face out beyond this are behind the edge of the map, where nobody sees them.
+    edge: f32,
     /// Plaster, wood, leaves and whatever else is nearly plain.
     plain: Shape,
     /// Rough blocks.
@@ -83,7 +88,7 @@ impl Town {
         {
             let out = [Vec3::Z, Vec3::NEG_Z, Vec3::X, Vec3::NEG_X][k];
             // Nobody gets behind the outermost houses.
-            if (from * out.abs()).abs().max_element() > 35.0 {
+            if (from * out.abs()).abs().max_element() > self.edge {
                 continue;
             }
             let f = Front { from: from.with_y(min.y), along, out, len, top: max.y - min.y };
@@ -113,7 +118,7 @@ impl Town {
     }
 
     /// A roof that slopes to all four sides, with its ridge along the longer one.
-    fn roof(&mut self, r: &town::Roof) {
+    fn roof(&mut self, r: &Roof) {
         let over = 0.45;
         let (x0, x1, z0, z1) = (r.x[0] - over, r.x[1] + over, r.z[0] - over, r.z[1] + over);
         let (w, d, y) = (x1 - x0, z1 - z0, r.y);
@@ -321,6 +326,36 @@ pub fn cobbles(x: usize, y: usize) -> u8 {
     if y.is_multiple_of(8) || x % 11 == 0 { 180 } else { (216 + (row * 7 + x / 11 * 5) % 5 * 5 + grain(x, y)) as u8 }
 }
 
+impl Town {
+    /// A town with its parts, roofs and arches, on a map of the given half side.
+    fn new(half: f32, parts: Vec<Part>, roofs: Vec<Roof>, arches: &[([f32; 2], [f32; 2], f32, bool)]) -> Self {
+        let mut t = Town { edge: half - 1.0, ..default() };
+        for (seed, p) in parts.into_iter().enumerate() {
+            t.part(p.stuff, p.solid.min, p.solid.max, seed);
+        }
+        for r in roofs {
+            t.roof(&r);
+        }
+        for &(x, z, top, along_x) in arches {
+            t.arch(x, z, top, along_x);
+        }
+        t
+    }
+
+    fn spawn(
+        self,
+        cmd: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        mats: &mut Assets<StandardMaterial>,
+        images: &mut Assets<Image>,
+        root: Entity,
+    ) {
+        let skin = |paint: mesh::Paint, metres| Skin { paint, metres, roughness: 0.93, reflectance: 0.18 };
+        let parts = [(self.plain, skin(plaster, 2.0)), (self.stone, skin(blocks, 1.6)), (self.tiles, skin(roof_tiles, 1.1))];
+        mesh::spawn(cmd, meshes, mats, images, root, parts);
+    }
+}
+
 pub fn setup(
     cmd: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -328,16 +363,7 @@ pub fn setup(
     images: &mut Assets<Image>,
     root: Entity,
 ) {
-    let mut t = Town::default();
-    for (seed, p) in town::parts().into_iter().enumerate() {
-        t.part(p.stuff, p.solid.min, p.solid.max, seed);
-    }
-    for r in town::roofs() {
-        t.roof(&r);
-    }
-    for (x, z, top, along_x) in town::ARCHES {
-        t.arch(x, z, top, along_x);
-    }
+    let mut t = Town::new(sim::io::HALF, town::parts(), town::roofs(), &town::ARCHES);
     // the house that can be entered: a stone floor and a chimney
     let ([x0, x1], [z0, z1]) = HOME;
     t.plain.cuboid(Vec3::new(x0, 0.0, z0), Vec3::new(x1, 0.02, z1), POT);
@@ -359,7 +385,28 @@ pub fn setup(
         t.washing(from.into(), to.into(), k);
     }
 
-    let skin = |paint: mesh::Paint, metres| Skin { paint, metres, roughness: 0.93, reflectance: 0.18 };
-    let parts = [(t.plain, skin(plaster, 2.0)), (t.stone, skin(blocks, 1.6)), (t.tiles, skin(roof_tiles, 1.1))];
-    mesh::spawn(cmd, meshes, mats, images, root, parts);
+    t.spawn(cmd, meshes, mats, images, root);
+}
+
+pub fn setup_serra(
+    cmd: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mats: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    root: Entity,
+) {
+    let mut t = Town::new(serra::HALF, serra::parts(), serra::roofs(), &serra::ARCHES);
+    // washing hung across the lanes
+    for (k, (from, to)) in [
+        ([-35.0, 5.0, 0.0], [-24.0, 5.0, 0.0]),
+        ([-4.0, 5.2, 10.0], [4.0, 5.2, 10.0]),
+        ([27.0, 5.2, 1.0], [31.0, 5.2, 1.0]),
+        ([15.0, 5.3, 3.0], [15.0, 5.3, 7.0]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        t.washing(from.into(), to.into(), k);
+    }
+    t.spawn(cmd, meshes, mats, images, root);
 }

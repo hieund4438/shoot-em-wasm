@@ -42,6 +42,8 @@ static LOOKS: [Look; MAPS.len()] = [
     PLAIN,
     Look { ground: (Color::srgb(0.72, 0.62, 0.52), view_town::cobbles), build: Some(view_town::setup) },
     Look { ground: (Color::srgb(0.88, 0.76, 0.56), view_dust::sand), build: Some(view_dust::setup) },
+    Look { ground: (Color::srgb(0.86, 0.72, 0.52), view_dust::sand), build: Some(view_dust::setup_medina) },
+    Look { ground: (Color::srgb(0.70, 0.64, 0.56), view_town::cobbles), build: Some(view_town::setup_serra) },
 ];
 
 #[derive(Resource)]
