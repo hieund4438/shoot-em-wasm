@@ -182,6 +182,10 @@ pub fn parts() -> Vec<Part> {
     b.block(Sand(0), [-3.5, 1.5], [3.6, 6.4], [-14.0, -12.6]);
     b.block(Door, [-3.5, -2.5], [0.0, 3.6], [-13.5, -13.1]);
     b.block(Door, [0.5, 1.5], [0.0, 3.6], [-13.5, -13.1]);
+    // A wall a few steps before and after the doors, so that nobody looks through them from spawn
+    // to spawn.
+    b.block(Sand(0), [-4.5, 2.5], [0.0, 3.2], [-23.6, -22.4]);
+    b.block(Sand(0), [-4.5, 2.5], [0.0, 3.2], [-8.0, -6.8]);
 
     // ---- Long House / Long Doors (Bedroom) ----
     // North wall (flush with Mid/Long divider)

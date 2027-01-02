@@ -44,8 +44,9 @@ const HOUSES: [([f32; 2], [f32; 2], f32, usize); 28] = [
     ([-40.0, -12.0], [40.0, 44.0], 7.0, 1),
     ([-12.0, 12.0], [40.0, 44.0], 8.0, 3),
     ([12.0, 40.0], [40.0, 44.0], 7.4, 0),
-    // the mosque in the square, with a dome
-    ([-5.0, 5.0], [-24.0, -16.0], 7.0, 2),
+    // the mosque in the square, with a dome; wide enough that nobody looks past it from the gate
+    // to where defenders start
+    ([-9.0, 9.0], [-24.0, -16.0], 7.0, 2),
     // at the north end of the bazaar
     ([-14.0, -6.0], [-12.0, -8.0], 6.0, 1),
     ([6.0, 14.0], [-12.0, -8.0], 6.0, 3),
@@ -69,7 +70,7 @@ const HOUSES: [([f32; 2], [f32; 2], f32, usize); 28] = [
 
 /// Domes on the roofs: centre at the top of the wall under them, and radius.
 pub const DOMES: [([f32; 3], f32); 4] = [
-    ([0.0, 7.0, -20.0], 3.0),
+    ([0.0, 7.0, -20.0], 3.8),
     ([-19.0, 6.8, -1.0], 2.4),
     ([19.0, 6.6, 15.0], 2.2),
     ([27.0, 8.0, -42.0], 2.0),
@@ -151,8 +152,8 @@ pub fn parts() -> Vec<Part> {
     b.prop(Barrel, [-19.0, 0.0, -27.5], [0.45, 0.45], 1.0);
 
     // The square and the alleys to the sites.
-    b.prop(Crate, [-9.0, 0.0, -20.0], [1.2, 1.2], 1.2);
-    b.prop(Palm, [9.5, 0.0, -20.5], [0.9, 0.9], 0.7);
+    b.prop(Crate, [-10.5, 0.0, -27.5], [1.2, 1.2], 1.2);
+    b.prop(Palm, [10.5, 0.0, -27.5], [0.9, 0.9], 0.7);
     b.prop(Barrel, [11.5, 0.0, -31.0], [0.45, 0.45], 1.0);
     b.prop(Crate, [-11.0, 0.0, -30.0], [1.0, 1.0], 1.1);
     b.prop(Crate, [-25.0, 0.0, -10.5], [1.1, 1.1], 1.2);
@@ -183,7 +184,7 @@ pub static MAP: Map = Map {
     name: "Medina",
     about: "a walled desert market town with a covered bazaar, a rampart walk and a palace courtyard",
     half: HALF,
-    reach: Reach { sight: 59.0, alarm: 21.0, fog: [40.0, 205.0], shadow: 66.0 },
+    reach: Reach { sight: 59.0, alarm: 25.0, fog: [40.0, 205.0], shadow: 66.0 },
     solids,
     deck: Some(DECK),
     starts: [Vec3::new(0.0, 0.0, 35.0), Vec3::new(0.0, 0.0, -35.0)],

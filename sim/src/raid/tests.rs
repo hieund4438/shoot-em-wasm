@@ -311,3 +311,49 @@ fn matches_finish_and_rounds_end_in_every_way() {
         assert!(sites.iter().all(|&n| n > 0), "{sites:?}");
     }
 }
+
+/// The soonest, in seconds after the round starts, that somebody on each side could see the other
+/// when both run straight there, and the soonest that they could touch.
+fn first_contact(map: &Map) -> (f32, f32) {
+    let solids = (map.solids)();
+    let grid = Grid::new(&solids, map.half, true);
+    let time = |from: Vec3| {
+        let slots = (0..TEAM).map(|slot| grid.distances(from + Vec3::X * (slot as f32 * 2.4 - 4.8)));
+        let best = slots.reduce(|a, b| a.iter().zip(&b).map(|(a, b)| *a.min(b)).collect()).unwrap();
+        best.into_iter().map(|c| if c == u32::MAX { f32::MAX } else { c as f32 / 10.0 / SPEED }).collect::<Vec<_>>()
+    };
+    let (att, def) = (time(map.starts[0]), time(map.starts[1]));
+    // Only spots that either side reaches soon enough to matter, every other one.
+    let soon = |t: &[f32]| (0..t.len()).filter(|&i| t[i] < 25.0 && i % 2 == 0).collect::<Vec<_>>();
+    let (a, d) = (soon(&att), soon(&def));
+    let mut seen = (f32::MAX, String::new());
+    for &i in &a {
+        for &j in &d {
+            let t = att[i].max(def[j]);
+            if t >= seen.0 {
+                continue;
+            }
+            let (p, q) = (grid.spots[i], grid.spots[j]);
+            let (o, to) = (p + Vec3::Y * EYE, q + Vec3::Y * 1.3);
+            let way = to - o;
+            if way.length() < map.reach.sight && wall_dist(&solids, o, way.normalize_or_zero()) > way.length() - 0.2 {
+                seen = (t, format!("{p} ({:.1} s) sees {q} ({:.1} s)", att[i], def[j]));
+            }
+        }
+    }
+    println!("{}: {}", map.name, seen.1);
+    let met = att.iter().zip(&def).map(|(a, d)| a.max(*d)).fold(f32::MAX, f32::min);
+    (seen.0, met)
+}
+
+/// Nobody should see an enemy the moment the round starts, or run into one before they have had
+/// time to spread out.
+#[test]
+fn teams_do_not_meet_right_after_the_round_starts() {
+    for map in MAPS {
+        let (seen, met) = first_contact(map);
+        println!("{}: first sight after {seen:.1} s, first touch after {met:.1} s", map.name);
+        assert!(seen >= 2.0, "{}: the teams see each other after {seen:.1} s", map.name);
+        assert!(met >= 5.0, "{}: the teams can run into each other after {met:.1} s", map.name);
+    }
+}

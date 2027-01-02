@@ -16,7 +16,7 @@ pub const HALF: f32 = 40.0;
 
 /// Houses that cannot be entered: x and z range, height and colour. Each gets its own roof.
 /// Colour 5 is the church and its bell tower.
-const HOUSES: [([f32; 2], [f32; 2], f32, usize); 35] = [
+const HOUSES: [([f32; 2], [f32; 2], f32, usize); 36] = [
     // around the village
     ([-40.0, -35.0], [-40.0, -22.0], 8.0, 1),
     ([-40.0, -35.0], [-22.0, -6.0], 6.5, 3),
@@ -56,6 +56,8 @@ const HOUSES: [([f32; 2], [f32; 2], f32, usize); 35] = [
     ([8.0, 16.0], [26.0, 35.0], 6.0, 3),
     ([-24.0, -20.0], [16.0, 20.0], 5.4, 4),
     ([20.0, 24.0], [17.0, 21.0], 5.6, 1),
+    // a shrine in front of the middle lane, so that nobody looks down it from where attackers start
+    ([-5.0, 5.0], [16.0, 19.0], 5.2, 2),
     // the church and its bell tower on the square
     ([-31.0, -23.0], [-35.0, -27.0], 9.0, 5),
     ([-14.0, -10.0], [-35.0, -31.0], 14.0, 5),
@@ -156,8 +158,8 @@ pub fn parts() -> Vec<Part> {
     b.prop(Barrel, [-9.0, 0.0, 4.0], [0.4, 0.4], 1.0);
 
     // Where attackers start.
-    b.prop(Basin, [0.0, 0.0, 20.0], [1.5, 1.5], 0.7);
-    b.prop(Stone, [0.0, 0.0, 20.0], [0.3, 0.3], 2.3);
+    b.prop(Basin, [10.0, 0.0, 22.0], [1.5, 1.5], 0.7);
+    b.prop(Stone, [10.0, 0.0, 22.0], [0.3, 0.3], 2.3);
     b.prop(Tree, [-14.0, 0.0, 19.0], [0.9, 0.9], 0.7);
     b.prop(Tree, [14.0, 0.0, 20.0], [0.9, 0.9], 0.7);
     b.prop(Stall(2), [-29.0, 0.0, 20.0], [0.6, 1.6], 1.0);

@@ -72,7 +72,7 @@ const HOUSES: [([f32; 2], [f32; 2], f32, usize); 24] = [
     ([22.0, 28.0], [-28.0, -24.0], 5.6, 3),
     // the chapel in the churchyard and the bell tower
     ([-28.0, -24.0], [-19.0, -11.0], 8.4, 5),
-    ([1.0, 5.0], [-22.0, -18.0], 13.0, 5),
+    ([0.0, 6.0], [-22.0, -18.0], 13.0, 5),
 ];
 /// The house over the covered passage into the market, and how high the passage is.
 const PASSAGE: ([f32; 2], [f32; 2], f32) = ([6.0, 11.0], [-20.0, -8.0], 7.0);
@@ -224,6 +224,10 @@ pub fn parts() -> Vec<Part> {
     b.prop(Wood, [-21.6, DECK, -19.4], [0.8, 0.8], 1.1);
     b.prop(Tree, [-12.8, DECK, -15.8], [0.7, 0.7], 0.6);
     // squares and lanes
+    // crates stacked in the two lanes down to where defenders start, so that nobody looks along
+    // them from where attackers start
+    b.prop(Wood, [-7.2, 0.0, -20.5], [1.3, 1.3], 2.6);
+    b.prop(Wood, [1.2, 0.0, -12.0], [1.2, 0.8], 2.6);
     b.prop(Basin, [1.5, 0.0, 3.0], [1.7, 1.7], 0.7);
     b.prop(Stone, [1.5, 0.0, 3.0], [0.3, 0.3], 2.3);
     b.prop(Wood, [4.6, 0.0, 14.5], [1.7, 0.9], 1.3);
